@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>أنمي ستريم</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#07080d">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="أنمي ستريم">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="icon" href="/icon-192.png">
+<link rel="stylesheet" href="/Codes/CSS/style.css">
+<link rel="stylesheet" href="/Codes/CSS/fix.css">
+<link rel="stylesheet" href="/Codes/CSS/extra.css">
+<link rel="stylesheet" href="/Codes/CSS/ui.css">
+<!--SK-->
+<script src="/Codes/js/security.js"></script>
+<script src="/Codes/js/head.js"></script>
+</head>
+<body>
+<div id="bg"><div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div></div>
+<div id="cover"></div><div id="shade"></div>
+
+<!-- ===== الصفحة الأولى ===== -->
+<section id="home" class="screen center on">
+ <div class="land">
+  <div class="brand"><i id="lgL"></i><span>أنمي ستريم</span></div>
+  <h1 class="ht">شاهد الأنمي<br>وحدك أو مع أصحابك</h1>
+  <p class="sub">تصفّح آلاف الحلقات بجودة عالية، أو اعمل غرفة مشاهدة جماعية بتزامن كامل ودردشة ومايك.</p>
+  <div class="cards3">
+   <a class="gcard glass" href="#/browse"><span class="gi" id="gi1"></span><b>تصفح الأنمي</b><span class="d">ابحث، اختر الحلقة والجودة، وشاهد أو حمّل</span></a>
+   <button class="gcard glass" id="goCreate"><span class="gi" id="gi2"></span><b>إنشاء غرفة</b><span class="d">ابحث عن أنمي، اختر الحلقة والجودة، وابدأ الغرفة</span></button>
+   <button class="gcard glass" id="goJoin"><span class="gi" id="gi3"></span><b>الانضمام لغرفة</b><span class="d">ادخل بمعرّف الغرفة أو رابط الدعوة</span></button>
+  </div>
+  <button class="btn" id="install" style="display:none"></button>
+  <p class="hint" id="iosHint" style="display:none">لتثبيت التطبيق على الآيفون: اضغط زر المشاركة ثم "إضافة إلى الشاشة الرئيسية".</p>
+ </div>
+</section>
+
+<!-- ===== انضمام ===== -->
+<section id="joinScr" class="screen center">
+ <div class="box glass">
+  <h2>الانضمام لغرفة</h2>
+  <label>معرّف الغرفة</label>
+  <input class="in" id="jRoom" placeholder="معرّف الغرفة" dir="ltr">
+  <label>اسمك</label>
+  <input class="in" id="jName" maxlength="30" placeholder="اسمك">
+  <div id="jErr" class="err"></div>
+  <button class="btn pri wide" id="doJoin">انضمام</button>
+  <button class="btn wide" data-back>رجوع</button>
+ </div>
+</section>
+
+<!-- ===== الأنمي ===== -->
+<section id="animeScr" class="screen">
+ <header class="glass">
+  <button class="btn ic" id="closeBrowse" type="button" title="إغلاق"></button>
+  <a class="logo" href="#/"><i id="lg"></i><span>أنمي ستريم</span></a>
+  <form id="f"><span id="isr"></span><input id="q" placeholder="ابحث عن أنمي..." autocomplete="off"></form>
+ </header>
+ <div id="cbanner" class="cbanner glass"><span id="cbIc"></span><span><b>إنشاء غرفة:</b> ابحث عن الأنمي ← اختر الحلقة ← حدد الجودة ومعرّف الغرفة</span><span class="spc"></span><button class="btn" id="cbCancel" type="button">إلغاء</button></div>
+ <main id="app"></main>
+ <nav class="glass" id="nav">
+  <a href="#/browse" data-r="home"><span id="n1"></span><span>الأنمي</span></a>
+  <a href="#/fav" data-r="fav"><span id="n2"></span><span>المفضلة</span></a>
+  <a href="#/hist" data-r="hist"><span id="n3"></span><span>السجل</span></a>
+  <a href="#/" data-r="land"><span id="n4"></span><span>الغرف</span></a>
+ </nav>
+</section>
+
+<!-- ===== غرفة المشاهدة ===== -->
+<section id="roomScr" class="screen">
+ <div class="rtop glass">
+  <span class="rchip" id="rcI"></span>
+  <span class="rchip" id="rcU"></span>
+  <span class="rchip ttl" id="rTitleW" style="display:none"><span id="rTitle"></span></span>
+  <button id="copyLink"></button>
+  <button id="browseBtn" class="pri" style="display:none"></button>
+  <button id="changeUrl" style="display:none"></button>
+  <button id="leave" class="dng"></button>
+ </div>
+ <div class="rgrid">
+  <div class="rstage">
+   <div class="rplayer" id="rplayer">
+    <video id="rv" playsinline preload="auto"></video>
+    <div class="rbar">
+     <button id="rback" title="رجوع 10 ثوان"></button>
+     <button id="rpp"></button>
+     <button id="rfwd" title="تقديم 10 ثوان"></button>
+     <input id="rseek" type="range" min="0" max="0" step=".1" value="0">
+     <span id="rtm">0:00 / 0:00</span>
+     <button id="rmute"></button>
+     <input id="rvol" type="range" min="0" max="1" step=".05" value="1">
+     <button id="rfs"></button>
+    </div>
+   </div>
+   <div id="rstatus">جاهز</div>
+   <div id="rrole"></div>
+  </div>
+  <aside class="rside glass">
+   <div class="sidehead">
+    <div class="rusers" id="rusers"></div>
+    <button class="micbtn" id="mic"></button>
+   </div>
+   <div id="msgs"></div>
+   <form class="rsend" id="chatForm">
+    <input id="chatIn" maxlength="500" placeholder="اكتب رسالة..." autocomplete="off">
+    <button id="sendBtn" aria-label="إرسال"></button>
+   </form>
+  </aside>
+ </div>
+ <div id="audios"></div>
+</section>
+
+<!-- ===== نافذة: شاهد مع الناس ===== -->
+<div id="mdl" class="modal">
+ <div class="box glass">
+  <h2>شاهد مع الناس</h2>
+  <p class="sub">هننشئ غرفة بالحلقة دي وتبعت الدعوة لأصحابك</p>
+  <div class="what" id="mWhat"></div>
+  <label>الجودة</label>
+  <div class="qs" id="mQ"></div>
+  <label>معرّف الغرفة</label>
+  <div class="irow"><input class="in" id="mRoom" dir="ltr"><button class="btn ic" id="mRand" type="button"></button></div>
+  <label>اسمك</label>
+  <input class="in" id="mName" maxlength="30" placeholder="اسمك">
+  <div id="mErr" class="err"></div>
+  <button class="btn pri wide" id="mGo">إنشاء الغرفة والبدء</button>
+  <button class="btn wide" id="mCancel">إلغاء</button>
+ </div>
+</div>
+<div id="toast" class="glass"></div>
+
+<script src="/Codes/js/app.js"></script>
+<script src="/Codes/js/body.js"></script>
+<script src="/Codes/js/ui.js"></script>
+</body>
+</html>
