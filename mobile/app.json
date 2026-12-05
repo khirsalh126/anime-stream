@@ -1,0 +1,4 @@
+{ "expo": { "name": "أنمي ستريم", "slug": "anime-stream", "version": "1.0.0", "orientation": "default", "userInterfaceStyle": "dark", "backgroundColor": "#0b0b12",
+  "ios": { "supportsTablet": true, "bundleIdentifier": "app.animestream.mobile" },
+  "android": { "package": "app.animestream.mobile" },
+  "plugins": ["expo-video"] } }
