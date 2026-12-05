@@ -1,0 +1,20 @@
+// الإعدادات العامة
+const path = require('path');
+
+// المجلد الرئيسي للمشروع (اللي فيه index.html و server.js)
+const ROOT = path.join(__dirname, '..', '..');
+
+const PORT = Number(process.env.PORT) || 3000;
+// الـ API بقى جوه المشروع (Codes/server/source.js و local-api.js)
+// لو عايز ترجع للـ API الخارجي القديم، حط متغير البيئة UPSTREAM بعنوانه
+const LOCAL_API = !process.env.UPSTREAM;
+const UPSTREAM = (process.env.UPSTREAM || 'https://khir123-khir.hf.space').replace(/\/+$/, '');
+const MAX_PAYLOAD = 1024 * 1024;
+const ROOM_TTL = Number(process.env.ROOM_TTL_MIN || 360) * 60000;
+
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36';
+const AL = 'ar-EG,ar;q=0.9,en-US;q=0.8';
+
+const ADMIN_SECRET = process.env.ADMIN_SECRET || 'khir123#/*';
+
+module.exports = { ROOT, LOCAL_API, ADMIN_SECRET, AL, MAX_PAYLOAD, PORT, ROOM_TTL, UA, UPSTREAM };

@@ -1,0 +1,304 @@
+// تطبيع بيانات الأنمي من السيرفر الأصلي
+const { AL, UA, UPSTREAM } = require('./config');
+const { apiFetch } = require('./local-api');
+const { isPrivateHost, normalizeVideoUrl } = require('./links');
+
+async function upJson(pth) {
+  const r = await apiFetch(pth);
+  if (!r.ok) throw new Error('upstream ' + r.status);
+  return r.json();
+}
+
+function resolveImgUrl(val) {
+  if (!val) return '';
+  if (typeof val === 'string') {
+    const s = val.trim();
+    if (!s) return '';
+    if (/^https?:\/\//i.test(s)) return s;
+    if (s.startsWith('/')) return UPSTREAM + s;
+    return UPSTREAM + '/' + s;
+  }
+  if (typeof val === 'object') {
+    return resolveImgUrl(val.large || val.medium || val.small || val.url || val.uri || '');
+  }
+  return '';
+}
+
+function pickPoster(obj, large = false) {
+  if (!obj || typeof obj !== 'object') return '';
+  const candidates = large
+    ? [obj.posterLarge, obj.poster?.large, obj.aniList_poster?.large, obj.poster_uri, obj.poster, obj.image, obj.cover, obj.thumbnail, obj.poster?.medium, obj.aniList_poster?.medium]
+    : [obj.poster?.medium, obj.aniList_poster?.medium, obj.poster_uri, obj.poster, obj.image, obj.cover, obj.thumbnail, obj.poster?.large, obj.aniList_poster?.large];
+  for (const c of candidates) {
+    const u = resolveImgUrl(c);
+    if (u) return u;
+  }
+  return '';
+}
+
+const metaCache = new Map();
+async function getAnimeMetaCached(animeId) {
+  const key = String(animeId);
+  const hit = metaCache.get(key);
+  if (hit && hit.exp > Date.now()) return hit.data;
+  try {
+    const root = await upJson('/anime/' + encodeURIComponent(key));
+    const a = root?.anime && typeof root.anime === 'object' ? root.anime : root;
+    const d = a?.details && typeof a.details === 'object' ? a.details : {};
+    const scoreRaw = a?.malScore ?? d?.mal_mean ?? a?.mal_mean ?? a?.rating?.rate ?? a?.average_rate ?? null;
+    const data = {
+      poster: pickPoster(a, false) || pickPoster(a, true),
+      malScore: typeof scoreRaw === 'number' ? Number(scoreRaw.toFixed(2)) : (Number(scoreRaw) || null)
+    };
+    if (metaCache.size > 1000) metaCache.clear();
+    metaCache.set(key, { data, exp: Date.now() + 15 * 60000 });
+    return data;
+  } catch {
+    return { poster: '', malScore: null };
+  }
+}
+
+async function mapWithConcurrency(list, limitCount, fn) {
+  const out = new Array(list.length);
+  let i = 0;
+  async function worker() {
+    while (i < list.length) {
+      const idx = i++;
+      out[idx] = await fn(list[idx], idx);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limitCount, list.length) }, worker));
+  return out;
+}
+
+async function normalizeSearch(raw, page = 0) {
+  const list = Array.isArray(raw) ? raw
+    : Array.isArray(raw?.items) ? raw.items
+    : Array.isArray(raw?.results) ? raw.results
+    : Array.isArray(raw?.data) ? raw.data
+    : [];
+
+  const items = await mapWithConcurrency(list, 6, async (it, idx) => {
+    const id = String(it?.id ?? it?._firestore_id ?? it?.objectID ?? it?.anime_id ?? idx);
+    const title = String(it?.title ?? it?.name ?? it?.name_en ?? it?.english_title ?? id);
+    let poster = pickPoster(it, false) || pickPoster(it, true);
+    const scoreRaw = it?.malScore ?? it?.details?.mal_mean ?? it?.rating?.rate ?? it?.average_rate ?? null;
+    let malScore = typeof scoreRaw === 'number' ? Number(scoreRaw.toFixed(2)) : (Number(scoreRaw) || null);
+    const kind = it?.kind ?? it?.type ?? '';
+
+    if (!poster) {
+      const extra = await getAnimeMetaCached(id);
+      if (extra.poster) poster = extra.poster;
+      if (malScore == null && extra.malScore != null) malScore = extra.malScore;
+    }
+
+    return { id, title, poster, malScore, kind };
+  });
+
+  const nbHits = Number(raw?.nbHits ?? raw?.total ?? items.length) || items.length;
+  const hasMore = typeof raw?.hasMore === 'boolean' ? raw.hasMore : false;
+  return { items, nbHits, hasMore, page };
+}
+
+function parseEpCount(val) {
+  if (typeof val === 'number') return val;
+  const m = String(val || '').match(/\d+/);
+  return m ? Number(m[0]) : 0;
+}
+
+async function normalizeAnime(animeId) {
+  const aid = encodeURIComponent(animeId);
+  const [infoRes, epsRes] = await Promise.allSettled([
+    upJson('/anime/' + aid),
+    upJson('/anime/' + aid + '/episodes')
+  ]);
+
+  if (infoRes.status !== 'fulfilled') throw infoRes.reason;
+  const root = infoRes.value;
+  const a = root?.anime && typeof root.anime === 'object' ? root.anime : root;
+  const d = a?.details && typeof a.details === 'object' ? a.details : {};
+
+  let rawEps = [];
+  if (epsRes.status === 'fulfilled') {
+    const ev = epsRes.value;
+    rawEps = Array.isArray(ev) ? ev
+      : Array.isArray(ev?.episodes) ? ev.episodes
+      : Array.isArray(ev?.results) ? ev.results
+      : Array.isArray(ev?.data) ? ev.data
+      : [];
+  }
+  if (!rawEps.length && Array.isArray(a?.episodes)) rawEps = a.episodes;
+
+  const episodes = rawEps.map((e, i) => {
+    if (e && typeof e === 'object') {
+      const id = String(e.doc_id ?? e.id ?? e.episode_id ?? e.episodeId ?? e.number ?? e.episode ?? (i + 1));
+      const number = e.number ?? e.episode ?? e.doc_id ?? e.id ?? (i + 1);
+      const title = e.title ?? e.name ?? '';
+      return { id, number, title };
+    }
+    return { id: String(e), number: e };
+  });
+
+  const poster = pickPoster(a, false);
+  const posterLarge = pickPoster(a, true) || poster;
+  const scoreRaw = a?.malScore ?? d?.mal_mean ?? a?.mal_mean ?? a?.rating?.rate ?? a?.average_rate ?? null;
+  const malScore = typeof scoreRaw === 'number' ? Number(scoreRaw.toFixed(2)) : (Number(scoreRaw) || null);
+  const episodeCount = episodes.length || parseEpCount(d?.eps_num ?? a?.episodeCount ?? a?.episodes_count);
+
+  return {
+    id: String(a?.id ?? animeId),
+    title: String(a?.title ?? a?.name ?? d?.english_title ?? animeId),
+    poster,
+    posterLarge,
+    malScore,
+    kind: a?.kind ?? a?.type ?? '',
+    year: d?.year ?? a?.year ?? '',
+    state: d?.state ?? a?.state ?? '',
+    episodeCount,
+    tags: Array.isArray(a?.tags) ? a.tags : [],
+    studios: Array.isArray(d?.studio) ? d.studio : (Array.isArray(a?.studios) ? a.studios : []),
+    plot: a?.plot ?? a?.story ?? a?.description ?? '',
+    plotEn: a?.plotEn ?? '',
+    episodes
+  };
+}
+
+function extractPixeldrainRows(j, qualityFilter = '') {
+  let rows = [];
+  if (Array.isArray(j)) rows = j;
+  else if (j?.result && typeof j.result === 'object') rows = [j.result];
+  else if (Array.isArray(j?.results)) rows = j.results;
+  else if (Array.isArray(j?.links)) rows = j.links;
+  else if (Array.isArray(j?.data)) rows = j.data;
+  else if (Array.isArray(j?.servers)) rows = j.servers;
+
+  if (qualityFilter) {
+    const qNorm = String(qualityFilter).toLowerCase().replace(/p$/, '');
+    const filtered = rows.filter(x => {
+      const rq = String(x?.quality ?? '').toLowerCase().replace(/p$/, '');
+      return rq === qNorm || String(x?.quality ?? '').toLowerCase() === String(qualityFilter).toLowerCase();
+    });
+    if (filtered.length) rows = filtered;
+  }
+  return rows;
+}
+
+const STREAM_RE = /^\/api\/anime\/([^/?]+)\/episode\/([^/?]+)\/stream(?:\?(.*))?$/;
+const streamCache = new Map();
+
+async function resolvePixeldrainUrl(animeIdRaw, episodeIdRaw, quality = '') {
+  const key = animeIdRaw + '|' + episodeIdRaw + '|' + quality;
+  const hit = streamCache.get(key);
+  if (hit && hit.exp > Date.now()) return hit.url;
+
+  const pth = '/anime/' + animeIdRaw + '/episode/' + episodeIdRaw + '/pixeldrain' +
+    (quality ? '?quality=' + encodeURIComponent(quality) : '');
+  const j = await upJson(pth);
+  const rows = extractPixeldrainRows(j, quality);
+  const pick = rows.find(r => r && (r.direct || r.link || r.url || r.file || r.src)) || rows[0];
+  if (!pick) throw new Error('no pixeldrain results');
+
+  const url = (pick.direct && normalizeVideoUrl(pick.direct)) ||
+    normalizeVideoUrl(pick.link || pick.url || pick.file || pick.src || '');
+  if (!url) throw new Error('bad link');
+  if (isPrivateHost(new URL(url).hostname)) throw new Error('private host');
+
+  if (streamCache.size > 500) streamCache.clear();
+  streamCache.set(key, { url, exp: Date.now() + 5 * 60000 });
+  return url;
+}
+
+async function resolveTarget(reqUrl) {
+  const m = reqUrl.match(STREAM_RE);
+  if (m) {
+    const quality = new URLSearchParams(m[3] || '').get('quality') || '';
+    return { url: await resolvePixeldrainUrl(m[1], m[2], quality), external: true };
+  }
+  const u = new URL(reqUrl, 'http://localhost');
+  if (u.pathname === '/api/download') {
+    const rawLink = u.searchParams.get('link') || '';
+    const norm = normalizeVideoUrl(rawLink);
+    if (!norm || isPrivateHost(new URL(norm).hostname)) throw new Error('bad download link');
+    return { url: norm, external: true };
+  }
+  const path = reqUrl.replace(/^\/api(?=\/|\?|$)/, '') || '/';
+  return { url: UPSTREAM + path, path, external: false };
+}
+
+async function computeNormalizedJson(reqUrl) {
+  const u = new URL(reqUrl, 'http://localhost');
+  const p = u.pathname;
+
+  if (p === '/api/search') {
+    const q = (u.searchParams.get('q') || '').trim();
+    const page = Number(u.searchParams.get('page')) || 0;
+    if (!q) return { status: 200, body: JSON.stringify({ items: [], nbHits: 0, hasMore: false, page }) };
+    try {
+      const raw = await upJson('/search?q=' + encodeURIComponent(q));
+      return { status: 200, body: JSON.stringify(await normalizeSearch(raw, page)) };
+    } catch (e) {
+      console.error('search error:', e.message);
+      return { status: 200, body: JSON.stringify({ items: [], nbHits: 0, hasMore: false, page }) };
+    }
+  }
+
+  const animeMatch = p.match(/^\/api\/anime\/([^/]+)\/?$/);
+  if (animeMatch) {
+    const id = decodeURIComponent(animeMatch[1]);
+    const data = await normalizeAnime(id);
+    return { status: 200, body: JSON.stringify(data) };
+  }
+
+  if (p === '/api/links') {
+    const raw = u.searchParams.get('data') || '';
+    const cut = raw.indexOf('|');
+    if (cut <= 0 || cut === raw.length - 1) {
+      return { status: 400, body: JSON.stringify({ error: 'bad_data' }) };
+    }
+
+    const animeId = raw.slice(0, cut).trim();
+    const episodeId = raw.slice(cut + 1).trim();
+    if (!animeId || !episodeId || animeId.length > 300 || episodeId.length > 100 || /[\\\r\n]/.test(animeId + episodeId)) {
+      return { status: 400, body: JSON.stringify({ error: 'bad_data' }) };
+    }
+
+    const aid = encodeURIComponent(animeId);
+    const eid = encodeURIComponent(episodeId);
+    const j = await upJson('/anime/' + aid + '/episode/' + eid + '/pixeldrain');
+    const rows = extractPixeldrainRows(j);
+
+    const links = [];
+    const seen = new Set();
+    for (const x of rows) {
+      if (!x || typeof x !== 'object') continue;
+      const qm = String(x.quality ?? x.resolution ?? x.label ?? x.q ?? '').match(/\d{3,4}/);
+      const quality = qm ? Number(qm[0]) : (Number(x.quality) || 720);
+
+      const original = normalizeVideoUrl(x.direct || x.link || x.url || x.file || x.src || '');
+      if (!original) continue;
+
+      let host = 'Pixeldrain';
+      try { host = new URL(original).hostname.replace(/^www\./, ''); } catch {}
+      if (isPrivateHost(host)) continue;
+
+      const key = quality + '|' + original;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      links.push({
+        quality,
+        server: x.server || x.source || host,
+        size: Number(x.size || x.filesize || x.fileSize || 0) || 0,
+        original,
+        play: '/api/anime/' + aid + '/episode/' + eid + '/stream?quality=' + encodeURIComponent(quality + 'p')
+      });
+    }
+
+    links.sort((a, b) => b.quality - a.quality);
+    return { status: 200, body: JSON.stringify({ links, animeId, episodeId, count: links.length }) };
+  }
+
+  return null;
+}
+
+module.exports = { computeNormalizedJson, resolveTarget, upJson };
