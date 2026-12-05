@@ -1,5 +1,5 @@
 // عنوان السيرفر (نفس موقع الويب). غيّره من EXPO_PUBLIC_API_URL
-export const BASE = (process.env.EXPO_PUBLIC_API_URL || 'https://REPLACE-ME.up.railway.app').replace(/\/+$/, '');
+export const BASE = (process.env.EXPO_PUBLIC_API_URL || 'https://anime-stream-production-db7b59a6.up.railway.app').replace(/\/+$/, '');
 
 export type Item = { id: string; title: string; poster: string; malScore?: number | null; kind?: string };
 export type Episode = { id: string; number: string | number; title?: string };

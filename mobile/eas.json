@@ -1,0 +1,10 @@
+{
+  "cli": { "version": ">= 12.0.0" },
+  "build": {
+    "apk": {
+      "distribution": "internal",
+      "android": { "buildType": "apk" },
+      "env": { "EXPO_PUBLIC_API_URL": "https://anime-stream-production-db7b59a6.up.railway.app" }
+    }
+  }
+}
