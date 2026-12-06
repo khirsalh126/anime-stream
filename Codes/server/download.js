@@ -35,6 +35,19 @@ function variants(url) {
   return [...new Set(out)];
 }
 
+// نفس الملف؟ (Pixeldrain بنقارن رقم الملف، غيره بنقارن الرابط نفسه)
+function srcKey(url) {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^www\./, '');
+    if (host === 'pixeldrain.com' || host === 'pixeldrain.net' || host === 'pixeldrain.dev') {
+      const m = u.pathname.match(/^\/(?:api\/file|u|d|file)\/([A-Za-z0-9_-]+)/);
+      if (m) return 'pd:' + m[1];
+    }
+    return u.toString();
+  } catch { return String(url); }
+}
+
 // هل الرد ده فيديو فعلاً ولا صفحة خطأ؟
 function looksLikeFile(up) {
   if (up.status !== 200 && up.status !== 206) return false;
@@ -158,15 +171,25 @@ async function getLinks(aid, eid, wantQ) {
 }
 
 // يفتح أول مصدر شغال (الرابط اللي اشتغل آخر مرة الأول)
-async function openSource(aid, eid, wantQ, range, tag) {
-  const key = aid + '|' + eid + '|' + wantQ;
+// pick: رابط سيرفر محدد اختاره المستخدم (لو فاضي: تلقائي يجرّب كل السيرفرات)
+async function openSource(aid, eid, wantQ, range, tag, pick) {
   const list = await getLinks(aid, eid, wantQ);
   if (!list.urls.length) return { list, hit: null, tried: 0 };
 
+  let urls = list.urls;
+  let key = aid + '|' + eid + '|' + wantQ;
+  const base = pick ? normalizeVideoUrl(pick) : null;
+  if (base) {
+    const want = srcKey(base);
+    const only = urls.filter(u => srcKey(u) === want);
+    // السيرفر لازم يكون من قائمة سيرفرات الحلقة (عشان السيرفر ميبقاش بروكسي لأي رابط)؛ لو مش موجود نرجع للتلقائي
+    if (only.length) { urls = only; key += '|' + want; }
+  }
+
   const good = goodCache.get(key);
   const order = good && good.exp > Date.now()
-    ? [good.url].concat(list.urls.filter(u => u !== good.url))
-    : list.urls;
+    ? [good.url].concat(urls.filter(u => u !== good.url))
+    : urls;
 
   let tried = 0;
   for (const url of order) {
@@ -215,14 +238,15 @@ async function downloadProxy(req, res) {
   const aid = encodeURIComponent(data.slice(0, cut).trim());
   const eid = encodeURIComponent(data.slice(cut + 1).trim());
 
-  const { list, hit, tried } = await openSource(aid, eid, wantQ, req.headers.range, 'download');
+  const pick = (u.searchParams.get('s') || '').slice(0, 1000);
+  const { list, hit, tried } = await openSource(aid, eid, wantQ, req.headers.range, 'download', pick);
   if (!list.urls.length) {
     return failPage(res, 404, 'مفيش سيرفرات بجودة ' + wantQ + 'p لهذه الحلقة' +
       (list.available.length ? ' — الجودات المتاحة: ' + list.available.join('، ') : '') + '.');
   }
   if (!hit) {
     return failPage(res, 502, 'تعذر التحميل: كل سيرفرات جودة ' + (wantQ ? wantQ + 'p' : '') +
-      ' فشلت (' + list.servers + ' سيرفر، ' + tried + ' محاولة). جرّب جودة تانية.');
+      ' فشلت (' + list.servers + ' سيرفر، ' + tried + ' محاولة). ' + (pick ? 'جرّب سيرفر تاني أو اختار تلقائي.' : 'جرّب جودة تانية.'));
   }
   pipeHit(res, hit, {
     'content-disposition': "attachment; filename=\"video.mp4\"; filename*=UTF-8''" + encodeURIComponent(name),
@@ -236,8 +260,10 @@ async function streamProxy(req, res, reqUrl) {
   const m = String(reqUrl || req.url).match(STREAM_RE);
   if (!m) return false;
 
-  const wantQ = parseQuality(new URLSearchParams(m[3] || '').get('quality'));
-  const { list, hit, tried } = await openSource(m[1], m[2], wantQ, req.headers.range, 'stream');
+  const sp = new URLSearchParams(m[3] || '');
+  const wantQ = parseQuality(sp.get('quality'));
+  const pick = (sp.get('s') || '').slice(0, 1000);
+  const { list, hit, tried } = await openSource(m[1], m[2], wantQ, req.headers.range, 'stream', pick);
   if (!hit) {
     console.log('stream: all failed (' + tried + ' tries, ' + list.servers + ' servers) at ' + (wantQ || 'any') + 'p');
     sendJson(res, 502, { error: 'no_working_source', quality: wantQ ? wantQ + 'p' : '', tried, available: list.available });

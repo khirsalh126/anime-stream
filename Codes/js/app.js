@@ -516,50 +516,87 @@ async function playEp(idx){
   const pq=ld('q',0);
   for(let i=0;i<links.length;i++){if(links[i].quality<=pq){S.q=i;break}}
   const title=S.info.title+' — حلقة '+ep.label;
+  const quals=qualitiesOf(links);
+  S.qv=links[S.q].quality;
+  S.sv=-1; // السيرفر جوه الجودة: -1 = تلقائي (يجرّب كل السيرفرات)
 
   box.innerHTML=
    '<div class="aplayer glass">'+
-   '<div class="ptop"><h3>'+esc(S.info.title)+' — <b>حلقة '+esc(ep.label)+'</b></h3>'+
-   '<button class="btn ic" id="pv" title="السابقة">'+IC.prev+'</button>'+
-   '<button class="btn ic" id="nx" title="التالية">'+IC.next+'</button></div>'+
-   '<div class="vwrap"><video id="av" controls autoplay playsinline></video>'+
-   '</div>'+
+   '<div class="ptop"><h3>'+esc(S.info.title)+' — <b>حلقة '+esc(ep.label)+'</b></h3></div>'+
+   epPlayerHTML()+
    '<a id="pdw" target="_blank" rel="noopener noreferrer" style="display:none;margin:10px 0 0;padding:10px 14px;border-radius:12px;background:rgba(255,80,80,.12);color:inherit;text-decoration:none;font-size:14px">⚠️ الفيديو مش شغال من الموقع دلوقتي — <b>اضغط هنا تشوفه على Pixeldrain</b></a>'+
-   '<div class="ctrl">'+
-   '<div class="qs" id="qs"></div>'+
-   '<select class="sel" id="sp"><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select>'+
-   '<span class="spc"></span>'+
-   '<button class="btn pri" id="wt">'+IC.users+' شاهد مع الناس</button>'+
-   '<a id="dl" style="text-decoration:none"><button class="btn">'+IC.dl+' تحميل</button></a>'+
-   '</div></div>';
+   '<div class="pctl">'+
+    '<div class="prow"><span class="plbl">'+IC.film+' الجودة</span><div class="qs" id="qs"></div></div>'+
+    '<div class="prow"><span class="plbl">'+IC.tv+' السيرفر</span><div class="qs" id="ss"></div></div>'+
+    '<div class="prow pact">'+
+     '<label class="speed" style="display:inline-flex;gap:8px;align-items:center"><span class="plbl" style="min-width:0">السرعة</span>'+
+     '<select class="sel" id="sp"><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select></label>'+
+     '<label class="tgl" title="ينزّل الحلقة تلقائيًا أول ما تفتحها (مرة واحدة لكل حلقة وجودة)"><input type="checkbox" id="adl"><i></i>'+IC.dl+'<span>تنزيل تلقائي</span></label>'+
+     '<span class="spc"></span>'+
+     '<button class="btn pri" id="wt">'+IC.users+' شاهد مع الناس</button>'+
+     '<a id="dl"><button class="btn">'+IC.dl+' تحميل</button></a>'+
+    '</div></div></div>';
 
   const v=$('av');
+  const grp=function(){return serversOf(links,S.qv)};
+  const cur=function(){const g=grp();return (S.sv>=0&&g[S.sv])?g[S.sv]:g[0]};
+  const pick=function(){const g=grp();return (S.sv>=0&&g[S.sv])?g[S.sv].original:''};
+  const dlHref=function(){
+   const l=cur(),pk=pick();
+   return '/api/dl?data='+encodeURIComponent(S.id+'|'+ep.id)+'&q='+l.quality+'&name='+encodeURIComponent(title+' '+l.quality+'p')+(pk?'&s='+encodeURIComponent(pk):'');
+  };
+
   function drawQ(){
-   $('qs').innerHTML=links.map(function(l,i){
-    return '<button data-i="'+i+'" class="'+(i===S.q?'on':'')+'" title="'+esc(l.server)+' — '+(l.size/1e6).toFixed(0)+'MB">'+l.quality+'p</button>';
-   }).join('');
+   $('qs').innerHTML=chipsHTML(quals.map(function(q){return {label:q+'p',on:q===S.qv}}));
    $('qs').querySelectorAll('button').forEach(function(b){
-    b.onclick=function(){S.q=Number(b.dataset.i);sv('q',links[S.q].quality);drawQ();set(true)};
+    b.onclick=function(){
+     S.qv=quals[Number(b.dataset.i)];S.sv=-1;
+     sv('q',S.qv);S.q=links.indexOf(cur());
+     drawQ();drawS();set(true);
+    };
    });
   }
+  function drawS(){
+   const g=grp();
+   const items=[{label:'تلقائي',sub:g.length>1?'الأفضل':'',on:S.sv<0,auto:true,title:'يجرّب كل السيرفرات لحد ما واحد يشتغل'}];
+   g.forEach(function(l,i){const t=srvLabel(l,i);items.push({label:t.name,sub:t.sub,title:t.title,on:S.sv===i})});
+   $('ss').innerHTML=chipsHTML(items);
+   $('ss').querySelectorAll('button').forEach(function(b){
+    b.onclick=function(){S.sv=Number(b.dataset.i)-1;S.q=links.indexOf(cur());drawS();set(true)};
+   });
+  }
+
+  // تنزيل تلقائي: مرة واحدة لكل حلقة وجودة
+  function maybeAutoDl(){
+   if(!$('adl')||!$('adl').checked)return;
+   const key=S.id+'|'+ep.id+'|'+cur().quality;
+   const done=ld('adlDone',[]);
+   if(done.indexOf(key)>=0)return;
+   done.push(key);sv('adlDone',done.slice(-300));
+   startDownload(dlHref());
+   toast('بدأ التنزيل التلقائي: '+cur().quality+'p');
+  }
+
   function set(keep){
-   const l=links[S.q];
+   const l=cur(),pk=pick();
    const id=pdId(l);
    const w=$('pdw');
    w.style.display='none';
+   S.q=links.indexOf(l);
 
-   // مشغل الموقع: عن طريق السيرفر (بيجرب كل السيرفرات)
+   // مشغل الموقع: عن طريق السيرفر (تلقائي بيجرب كل السيرفرات، أو سيرفر محدد)
    const t=keep?v.currentTime:0;
    const sp=Number($('sp').value);
-   v.src=l.play;
+   v.src=playUrl(l,pk);
    v.onloadedmetadata=function(){
     w.style.display='none';
     if(t)v.currentTime=t;
     v.playbackRate=sp;
     v.play().catch(function(){});
    };
-   // لو السيرفر مقدرش يشغّل (حد Pixeldrain خلص مثلاً): نعرض رابط المشاهدة على Pixeldrain من جهاز المستخدم
+   // لو السيرفر مقدرش يشغّل: نعرض رابط المشاهدة على Pixeldrain من جهاز المستخدم + نلمّح لتغيير السيرفر
    v.onerror=function(){
+    $('estatus').textContent=pk?'السيرفر ده مش شغال دلوقتي — جرّب سيرفر تاني أو اختار «تلقائي»':'تعذر تشغيل الفيديو — جرّب جودة تانية';
     if(!id)return;
     w.href='https://pixeldrain.com/u/'+id;
     w.style.display='block';
@@ -572,22 +609,25 @@ async function playEp(idx){
     dl.target='_blank';dl.rel='noopener noreferrer';
     dl.removeAttribute('download');
    }else{
-    dl.href='/api/dl?data='+encodeURIComponent(S.id+'|'+ep.id)+'&q='+l.quality+'&name='+encodeURIComponent(title+' '+l.quality+'p');
+    dl.href=dlHref();
     dl.removeAttribute('target');
     dl.setAttribute('download','');
    }
   }
-  drawQ();set(false);
+
+  bindEpPlayer({idx:idx,n:S.eps.length,step:function(d){playEp(idx+d)}});
+  $('adl').checked=!!ld('adl',false);
+  drawQ();drawS();set(false);
+  $('adl').onchange=function(){
+   sv('adl',this.checked);
+   toast(this.checked?'التنزيل التلقائي شغال':'التنزيل التلقائي اتقفل');
+   if(this.checked)maybeAutoDl();
+  };
+  maybeAutoDl();
   $('sp').onchange=function(){v.playbackRate=Number(this.value)};
   $('wt').onclick=function(){
    v.pause();
-   openModal({links:links,q:S.q,title:title});
-  };
-  $('pv').disabled=idx===0;
-  $('nx').disabled=idx===S.eps.length-1;
-  $('pv').onclick=function(){playEp(idx-1)};
-  $('nx').onclick=function(){
-   playEp(idx+1);
+   openModal({links:links,q:S.q,qv:S.qv,sv:S.sv,title:title});
   };
   v.onended=function(){
    markSeen();renderEps();
@@ -616,18 +656,35 @@ document.addEventListener('keydown',function(e){
 });
 
 /* ===== نافذة إنشاء الغرفة ===== */
+function pendingLink(){
+ const g=serversOf(pending.links,pending.qv);
+ return (pending.sv>=0&&g[pending.sv])?g[pending.sv]:g[0];
+}
 function drawMQ(){
- $('mQ').innerHTML=pending.links.map(function(l,i){
-  return '<button type="button" data-i="'+i+'" class="'+(i===pending.q?'on':'')+'">'+l.quality+'p</button>';
- }).join('');
+ const quals=qualitiesOf(pending.links);
+ $('mQ').innerHTML=chipsHTML(quals.map(function(q){return {label:q+'p',on:q===pending.qv}}));
  $('mQ').querySelectorAll('button').forEach(function(b){
-  b.onclick=function(){pending.q=Number(b.dataset.i);sv('q',pending.links[pending.q].quality);drawMQ()};
+  b.onclick=function(){
+   pending.qv=quals[Number(b.dataset.i)];pending.sv=-1;
+   sv('q',pending.qv);drawMQ();drawMS();
+  };
+ });
+}
+function drawMS(){
+ const g=serversOf(pending.links,pending.qv);
+ const items=[{label:'تلقائي',sub:g.length>1?'الأفضل':'',on:pending.sv<0,auto:true,title:'يجرّب كل السيرفرات لحد ما واحد يشتغل'}];
+ g.forEach(function(l,i){const t=srvLabel(l,i);items.push({label:t.name,sub:t.sub,title:t.title,on:pending.sv===i})});
+ $('mS').innerHTML=chipsHTML(items);
+ $('mS').querySelectorAll('button').forEach(function(b){
+  b.onclick=function(){pending.sv=Number(b.dataset.i)-1;drawMS()};
  });
 }
 function openModal(p){
  pending=p;
+ if(pending.qv==null)pending.qv=pending.links[pending.q].quality;
+ if(pending.sv==null)pending.sv=-1;
  $('mWhat').textContent=p.title;
- drawMQ();
+ drawMQ();drawMS();
  $('mRoom').value='room-'+rnd();
  $('mName').value=localStorage.getItem('wp_name')||'';
  $('mErr').textContent='';
@@ -646,7 +703,7 @@ $('mGo').onclick=function(){
  localStorage.setItem('wp_name',name);
  myName=name;
  $('mGo').disabled=true;
- connect({t:'create',room:room,name:name,url:roomUrl(pending.links[pending.q]),title:pending.title,token:token}).catch(function(){
+ connect({t:'create',room:room,name:name,url:roomUrl(pendingLink())+(pending.sv>=0?'&s='+encodeURIComponent(pendingLink().original):''),title:pending.title,token:token}).catch(function(){
   $('mErr').textContent='تعذر الاتصال بالسيرفر';
  }).finally(function(){$('mGo').disabled=false});
 };
