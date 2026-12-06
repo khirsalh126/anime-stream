@@ -1,4 +1,25 @@
-{ "expo": { "name": "أنمي ستريم", "slug": "anime-stream", "version": "1.0.0", "orientation": "default", "userInterfaceStyle": "dark", "backgroundColor": "#0b0b12",
-  "ios": { "supportsTablet": true, "bundleIdentifier": "app.animestream.mobile" },
-  "android": { "package": "app.animestream.mobile" },
-  "plugins": ["expo-video"] } }
+{
+  "expo": {
+    "name": "أنمي ستريم",
+    "slug": "anime-stream",
+    "version": "1.0.0",
+    "orientation": "default",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0b0b12",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.animestream.mobile"
+    },
+    "android": {
+      "package": "app.animestream.mobile"
+    },
+    "plugins": [
+      "expo-video"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "0ada51a7-5718-4e6e-a8e6-31e25ced980f"
+      }
+    }
+  }
+}

@@ -70,4 +70,6 @@ server.on('upgrade', (req, socket) => {
   attach(socket);
 });
 
-server.listen(PORT, () => console.log('http://localhost:' + PORT));
+// على Vercel بنصدّر الدالة بدل ما نفتح بورت، ولما يشتغل محلياً بـ node server.js بيفتح البورت عادي
+if (require.main === module) server.listen(PORT, () => console.log('http://localhost:' + PORT));
+module.exports = (req, res) => server.emit('request', req, res);
