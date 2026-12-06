@@ -12,7 +12,9 @@ function serversOf(links,q){
 }
 function srvLabel(l,i){
  const mb=l.size?Math.round(l.size/1e6)+'MB':'';
- return {name:'سيرفر '+(i+1),sub:mb,title:(l.server||'')+(mb?' — '+mb:'')};
+ let nm=String(l.server||'').replace(/^www\./,'').replace(/\.(com|net|dev|io|org|co)$/i,'');
+ if(nm.length>12)nm=nm.slice(0,12)+'…';
+ return {name:'سيرفر '+(i+1),sub:nm||mb,title:(l.server||'')+(mb?' — '+mb:'')};
 }
 // رابط التشغيل عن طريق السيرفر؛ لو اتحدد سيرفر معيّن بنضيف s=
 function playUrl(l,pick){

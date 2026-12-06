@@ -264,17 +264,22 @@ async function computeNormalizedJson(reqUrl) {
 
     const aid = encodeURIComponent(animeId);
     const eid = encodeURIComponent(episodeId);
-    const j = await upJson('/anime/' + aid + '/episode/' + eid + '/pixeldrain');
-    const rows = extractPixeldrainRows(j);
+    // كل سيرفرات الحلقة (Pixeldrain وغيره)؛ لو الـ API القديم مفيهوش /links نرجع لـ Pixeldrain بس
+    let rows = [];
+    try { rows = extractPixeldrainRows(await upJson('/anime/' + aid + '/episode/' + eid + '/links')); } catch {}
+    if (!rows.length) {
+      const j = await upJson('/anime/' + aid + '/episode/' + eid + '/pixeldrain');
+      rows = extractPixeldrainRows(j);
+    }
 
     const links = [];
     const seen = new Set();
     for (const x of rows) {
       if (!x || typeof x !== 'object') continue;
-      const qm = String(x.quality ?? x.resolution ?? x.label ?? x.q ?? '').match(/\d{3,4}/);
-      const quality = qm ? Number(qm[0]) : (Number(x.quality) || 720);
+      const qm = String(x.quality_num ?? x.quality ?? x.resolution ?? x.label ?? x.q ?? '').match(/\d{3,4}/);
+      const quality = qm ? Number(qm[0]) : (Number(x.quality_num || x.quality) || 720);
 
-      const original = normalizeVideoUrl(x.direct || x.link || x.url || x.file || x.src || '');
+      const original = normalizeVideoUrl(x.direct || x.original || x.link || x.url || x.file || x.src || '');
       if (!original) continue;
 
       let host = 'Pixeldrain';
