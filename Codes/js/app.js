@@ -139,35 +139,30 @@ function cardHTML(it,i,prog){
 }
 
 function normT(x){return String(x||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'')}
-/* يفتح صفحة الأنمي بالـ ID، ولو الـ ID غلط يجيب الصحيح بالاسم ويصلّحه في المفضلة */
-async function openAnime(id,title){
- try{await api('/anime/'+encodeURIComponent(id));location.hash='#/anime/'+encodeURIComponent(id);return}catch(e){}
- try{
-  const r=await api('/search?type=anime&q='+encodeURIComponent(title)+'&sort=&page=0');
-  const items=(r&&r.items)||[];
-  const n=normT(title);
-  const hit=items.find(function(x){return normT(x.title)===n})||items[0];
-  if(hit&&hit.id){
-   const i=FAV.findIndex(function(x){return String(x.id)===String(id)});
-   if(i>=0){
-    FAV[i].id=String(hit.id);
-    if(!FAV[i].poster&&hit.poster)FAV[i].poster=hit.poster;
-    const seen={};FAV=FAV.filter(function(x){const k=String(x.id);if(seen[k])return false;seen[k]=1;return true});
-    sv('fav',FAV);
-   }
-   location.hash='#/anime/'+encodeURIComponent(hit.id);return;
-  }
- }catch(e){}
- goSearch(title);
+/* لو الـ ID غلط: يجيب الصحيح بالاسم ويصلّحه في المفضلة والسجل. يرجّع الـ ID الجديد أو null */
+async function fixAnimeId(id){
+ const lists=[FAV,HIST];
+ let title='';
+ lists.forEach(function(l){if(title)return;const x=l.find(function(y){return String(y.id)===String(id)});if(x)title=x.title||''});
+ if(!title)return null;
+ const r=await api('/search?type=anime&q='+encodeURIComponent(title)+'&sort=&page=0');
+ const items=(r&&r.items)||[];
+ const n=normT(title);
+ const hit=items.find(function(x){return normT(x.title)===n})||items[0];
+ if(!hit||!hit.id)return null;
+ const nid=String(hit.id);
+ [['fav',FAV],['hist',HIST]].forEach(function(p){
+  const l=p[1];let ch=false;
+  l.forEach(function(x){if(String(x.id)===String(id)){x.id=nid;if(!x.poster&&hit.poster)x.poster=hit.poster;ch=true}});
+  if(ch){const seen={};const out=l.filter(function(x){const k=String(x.id);if(seen[k])return false;seen[k]=1;return true});l.length=0;out.forEach(function(x){l.push(x)});sv(p[0],l)}
+ });
+ return nid;
 }
 function bindCards(){
  app.querySelectorAll('.card').forEach(function(c){
   const im=c.querySelector('img');
   if(im)im.onerror=function(){this.style.visibility='hidden'};
-  c.onclick=function(){
-   const t=c.querySelector('.t');
-   openAnime(c.dataset.id,t?t.textContent.replace(/ — حلقة.*$/,''):'');
-  };
+  c.onclick=function(){location.hash='#/anime/'+encodeURIComponent(c.dataset.id)};
  });
 }
 function skeleton(n){let s='';for(let i=0;i<n;i++)s+='<div class="sk"></div>';return '<div class="grid">'+s+'</div>'}
@@ -374,10 +369,21 @@ function episodeList(info){
 const S={id:null,info:null,eps:[],cur:-1,links:[],q:0,range:0};
 const PER=50;
 
+let detailTok=0;
 async function detail(id){
+ const my=++detailTok;
  setNav('home');
  app.innerHTML='<div class="detail glass" style="min-height:360px"><div class="sk" style="width:240px"></div></div>';
- const info=await api('/anime/'+encodeURIComponent(id));
+ let info;
+ try{info=await api('/anime/'+encodeURIComponent(id))}
+ catch(e){
+  let nid=null;
+  try{nid=await fixAnimeId(id)}catch(e2){}
+  if(my!==detailTok)return;
+  if(nid&&nid!==String(id)){location.replace('#/anime/'+encodeURIComponent(nid));return}
+  throw e;
+ }
+ if(my!==detailTok)return;
  const studios=(info.studios||[]).map(function(s){return typeof s==='object'?(s.name||s.title):s}).join('، ');
  const eps=episodeList(info);
  S.id=id;S.info=info;S.eps=eps;S.cur=-1;S.range=0;
