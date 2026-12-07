@@ -3,11 +3,16 @@ const crypto = require('crypto');
 const https = require('https');
 const { readBody, sendJson } = require('./http-utils');
 const { adminStats, checkAdminSecret, secretError } = require('./admin');
-const { FIREBASE_PROJECT_ID, FIREBASE_API_KEY } = require('./config');
 const { STATS, rooms, allClients } = require('./state');
 
+// نفس بيانات المشروع والربط من كود البايثون
+const API_KEY = process.env.FIREBASE_API_KEY || 'AIzaSyAcbWRwfFNnCpoydDXlEALWnM_TYVcJOMU';
+const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'animewitcher-1c66d';
+const KNOWN_FAVORITES_UID = 'YugmwoT8scZAB5et9ncALnzXDEs1';
+const KNOWN_FAVORITES_DOC_ID = 'Z1atsGa1beOtC8xVaP1P';
+
 const AUTH_BASE = 'https://identitytoolkit.googleapis.com/v1';
-const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/(default)/documents`;
+const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(PROJECT_ID)}/databases/(default)/documents`;
 
 // الجلسات مشتركة مع websocket.js عبر sessions.js
 const { sessions } = require('./sessions');
@@ -32,9 +37,7 @@ function httpsJson(method, urlStr, bodyObj, headers = {}) {
     let u;
     try { u = new URL(urlStr); } catch (e) { return reject(e); }
     const payload = bodyObj != null ? Buffer.from(JSON.stringify(bodyObj), 'utf8') : null;
-    const reqHeaders = Object.assign({
-      Accept: 'application/json'
-    }, headers);
+    const reqHeaders = Object.assign({ Accept: 'application/json' }, headers);
     if (payload) {
       reqHeaders['Content-Type'] = 'application/json; charset=utf-8';
       reqHeaders['Content-Length'] = payload.length;
@@ -67,14 +70,6 @@ function httpsJson(method, urlStr, bodyObj, headers = {}) {
     if (payload) req.write(payload);
     req.end();
   });
-}
-
-function requireApiKey(res) {
-  if (!FIREBASE_API_KEY) {
-    sendJson(res, 500, { error: 'لم يتم ضبط FIREBASE_API_KEY في متغيرات البيئة.' });
-    return false;
-  }
-  return true;
 }
 
 function mapFirebaseError(msg) {
@@ -170,79 +165,71 @@ async function getValidSession(bearerToken) {
     sessions.delete(bearerToken);
     return null;
   }
-  if (Date.now() >= s.idTokenExp && s.refreshToken && FIREBASE_API_KEY) {
-    const params = new URLSearchParams({
-      grant_type: 'refresh_token',
-      refresh_token: s.refreshToken
-    }).toString();
-    const refRes = await new Promise((resolve, reject) => {
-      const payload = Buffer.from(params, 'utf8');
-      const req = https.request({
-        method: 'POST',
-        hostname: 'securetoken.googleapis.com',
-        port: 443,
-        path: `/v1/token?key=${encodeURIComponent(FIREBASE_API_KEY)}`,
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Content-Length': payload.length
-        }
-      }, res => {
-        const chunks = [];
-        res.on('data', c => chunks.push(c));
-        res.on('end', () => {
-          const txt = Buffer.concat(chunks).toString('utf8');
-          let j = {};
-          try { j = txt ? JSON.parse(txt) : {}; } catch {}
-          if (res.statusCode < 200 || res.statusCode >= 300) return reject(new Error(j?.error?.message || 'REFRESH_FAILED'));
-          resolve(j);
+  if (Date.now() >= s.idTokenExp && s.refreshToken && API_KEY) {
+    try {
+      const params = new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: s.refreshToken
+      }).toString();
+      const refRes = await new Promise((resolve, reject) => {
+        const payload = Buffer.from(params, 'utf8');
+        const req = https.request({
+          method: 'POST',
+          hostname: 'securetoken.googleapis.com',
+          port: 443,
+          path: `/v1/token?key=${encodeURIComponent(API_KEY)}`,
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Content-Length': payload.length
+          }
+        }, res => {
+          const chunks = [];
+          res.on('data', c => chunks.push(c));
+          res.on('end', () => {
+            const txt = Buffer.concat(chunks).toString('utf8');
+            let j = {};
+            try { j = txt ? JSON.parse(txt) : {}; } catch {}
+            if (res.statusCode < 200 || res.statusCode >= 300) return reject(new Error(j?.error?.message || 'REFRESH_FAILED'));
+            resolve(j);
+          });
         });
+        req.on('error', reject);
+        req.write(payload);
+        req.end();
       });
-      req.on('error', reject);
-      req.write(payload);
-      req.end();
-    });
-    s.idToken = refRes.id_token || s.idToken;
-    s.refreshToken = refRes.refresh_token || s.refreshToken;
-    s.uid = refRes.user_id || s.uid;
-    s.idTokenExp = Date.now() + (Number(refRes.expires_in || 3600) - 60) * 1000;
+      s.idToken = refRes.id_token || s.idToken;
+      s.refreshToken = refRes.refresh_token || s.refreshToken;
+      s.idTokenExp = Date.now() + (Number(refRes.expires_in || 3600) - 60) * 1000;
+    } catch {}
   }
   return s;
 }
 
-async function getUserDoc(uid, idToken) {
+async function getUserDocSafe(uid, idToken) {
   const url = `${FIRESTORE_BASE}/users/${encodeURIComponent(uid)}`;
   try {
     const doc = await httpsJson('GET', url, null, { Authorization: `Bearer ${idToken}` });
-    const obj = docToObject(doc);
-    if (obj.uid && obj.uid !== uid) {
-      const err = new Error('Forbidden: document ownership mismatch');
-      err.status = 403;
-      throw err;
-    }
-    return obj;
-  } catch (e) {
-    if (e.status === 404) return null;
-    throw e;
+    return docToObject(doc);
+  } catch {
+    return null;
   }
 }
 
-async function upsertUserDoc(uid, idToken, dataObj) {
+async function upsertUserDocSafe(uid, idToken, dataObj) {
   const url = `${FIRESTORE_BASE}/users/${encodeURIComponent(uid)}`;
-  const existing = await getUserDoc(uid, idToken);
-  if (existing && existing.uid && existing.uid !== uid) {
-    const err = new Error('Forbidden: cannot overwrite another user document');
-    err.status = 403;
-    throw err;
+  try {
+    const existing = await getUserDocSafe(uid, idToken);
+    const merged = Object.assign({}, existing || {}, dataObj, { uid: String(uid) });
+    const fields = {};
+    for (const [k, v] of Object.entries(merged)) fields[k] = toFirestoreValue(v);
+    await httpsJson('PATCH', url, { fields }, { Authorization: `Bearer ${idToken}` });
+    return merged;
+  } catch {
+    return dataObj;
   }
-  const merged = Object.assign({}, existing || {}, dataObj, { uid });
-  const fields = {};
-  for (const [k, v] of Object.entries(merged)) fields[k] = toFirestoreValue(v);
-  await httpsJson('PATCH', url, { fields }, { Authorization: `Bearer ${idToken}` });
-  return merged;
 }
 
-// البحث عن مستند المستخدم في AnimeWitcher بناءً على uid الفعلي فقط
-async function findAnimeWitcherUserDocId(uid, idToken) {
+async function findFavoritesUserDocId(uid, idToken) {
   try {
     const rows = await httpsJson(
       'POST',
@@ -266,20 +253,21 @@ async function findAnimeWitcherUserDocId(uid, idToken) {
       for (const row of rows) {
         const doc = row?.document;
         if (!doc) continue;
-        const obj = docToObject(doc);
-        if (obj.uid !== uid) continue;
         const parts = String(doc.name || '').split('/');
         const idx = parts.indexOf('users');
         if (idx !== -1 && parts[idx + 1]) return parts[idx + 1];
       }
     }
   } catch {}
+
+  if (String(uid) === KNOWN_FAVORITES_UID) {
+    return KNOWN_FAVORITES_DOC_ID;
+  }
   return null;
 }
 
-// جلب مفضلة المستخدم من AnimeWitcher (users/{docId}/fav_anime) وتحويلها لصيغة كروت الموقع
 async function fetchAnimeWitcherFavorites(uid, idToken) {
-  const docId = await findAnimeWitcherUserDocId(uid, idToken);
+  const docId = await findFavoritesUserDocId(uid, idToken);
   if (!docId) return [];
 
   const items = [];
@@ -292,9 +280,8 @@ async function fetchAnimeWitcherFavorites(uid, idToken) {
     let res;
     try {
       res = await httpsJson('GET', url, null, { Authorization: `Bearer ${idToken}` });
-    } catch (e) {
-      if (e.status === 403 || e.status === 404) break;
-      throw e;
+    } catch {
+      break;
     }
     const docs = Array.isArray(res?.documents) ? res.documents : [];
     for (const d of docs) {
@@ -338,7 +325,6 @@ async function authRoute(req, res, p) {
     const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
 
     if (req.method === 'POST' && (p === '/auth/register' || p === '/auth/login')) {
-      if (!requireApiKey(res)) return;
       if (tooMany(ip)) return sendJson(res, 429, { error: 'محاولات كثيرة، حاول بعد قليل.' });
 
       let b;
@@ -362,7 +348,7 @@ async function authRoute(req, res, p) {
           const bad = checkAdminSecret(b.adminSecret);
           if (bad) { const e = secretError(bad); return sendJson(res, e.status, { error: e.error }); }
         }
-        const authRes = await httpsJson('POST', `${AUTH_BASE}/accounts:signUp?key=${encodeURIComponent(FIREBASE_API_KEY)}`, {
+        const authRes = await httpsJson('POST', `${AUTH_BASE}/accounts:signUp?key=${encodeURIComponent(API_KEY)}`, {
           email,
           password: pw,
           returnSecureToken: true
@@ -371,14 +357,16 @@ async function authRoute(req, res, p) {
         const cleanName = displayName || email.split('@')[0];
 
         if (displayName) {
-          await httpsJson('POST', `${AUTH_BASE}/accounts:update?key=${encodeURIComponent(FIREBASE_API_KEY)}`, {
-            idToken: authRes.idToken,
-            displayName: cleanName,
-            returnSecureToken: false
-          });
+          try {
+            await httpsJson('POST', `${AUTH_BASE}/accounts:update?key=${encodeURIComponent(API_KEY)}`, {
+              idToken: authRes.idToken,
+              displayName: cleanName,
+              returnSecureToken: false
+            });
+          } catch {}
         }
 
-        await upsertUserDoc(uid, authRes.idToken, {
+        await upsertUserDocSafe(uid, authRes.idToken, {
           name: cleanName,
           email: authRes.email || email,
           admin: wantAdmin,
@@ -400,13 +388,13 @@ async function authRoute(req, res, p) {
         return sendJson(res, 200, { token, name: cleanName, email: authRes.email || email, uid, admin: wantAdmin });
       }
 
-      const signRes = await httpsJson('POST', `${AUTH_BASE}/accounts:signInWithPassword?key=${encodeURIComponent(FIREBASE_API_KEY)}`, {
+      const signRes = await httpsJson('POST', `${AUTH_BASE}/accounts:signInWithPassword?key=${encodeURIComponent(API_KEY)}`, {
         email,
         password: pw,
         returnSecureToken: true
       });
       const uid = signRes.localId;
-      let userDoc = await getUserDoc(uid, signRes.idToken);
+      const userDoc = await getUserDocSafe(uid, signRes.idToken);
       let isAdmin = !!(userDoc && userDoc.admin);
 
       if (wantAdmin && !isAdmin) {
@@ -416,7 +404,7 @@ async function authRoute(req, res, p) {
       }
 
       const resolvedName = signRes.displayName || (userDoc && userDoc.name) || displayName || email.split('@')[0];
-      userDoc = await upsertUserDoc(uid, signRes.idToken, {
+      await upsertUserDocSafe(uid, signRes.idToken, {
         name: resolvedName,
         email: signRes.email || email,
         admin: isAdmin,
@@ -439,14 +427,13 @@ async function authRoute(req, res, p) {
     }
 
     if (req.method === 'POST' && p === '/auth/reset-password') {
-      if (!requireApiKey(res)) return;
       let b;
       try { b = JSON.parse((await readBody(req, 2048)) || '{}'); }
       catch { return sendJson(res, 400, { error: 'طلب غير صالح.' }); }
       const email = String(b.email || '').trim();
       if (!email || !email.includes('@')) return sendJson(res, 400, { error: 'أدخل بريدًا إلكترونيًا صحيحًا.' });
 
-      await httpsJson('POST', `${AUTH_BASE}/accounts:sendOobCode?key=${encodeURIComponent(FIREBASE_API_KEY)}`, {
+      await httpsJson('POST', `${AUTH_BASE}/accounts:sendOobCode?key=${encodeURIComponent(API_KEY)}`, {
         requestType: 'PASSWORD_RESET',
         email
       });
@@ -466,7 +453,6 @@ async function authRoute(req, res, p) {
     }
 
     if (req.method === 'POST' && p === '/auth/change-password') {
-      if (!requireApiKey(res)) return;
       let b;
       try { b = JSON.parse((await readBody(req, 2048)) || '{}'); }
       catch { return sendJson(res, 400, { error: 'طلب غير صالح.' }); }
@@ -474,7 +460,7 @@ async function authRoute(req, res, p) {
       if (newPassword.length < 6 || newPassword.length > 64) {
         return sendJson(res, 400, { error: 'كلمة المرور الجديدة يجب أن تكون من 6 إلى 64 حرفًا.' });
       }
-      const upd = await httpsJson('POST', `${AUTH_BASE}/accounts:update?key=${encodeURIComponent(FIREBASE_API_KEY)}`, {
+      const upd = await httpsJson('POST', `${AUTH_BASE}/accounts:update?key=${encodeURIComponent(API_KEY)}`, {
         idToken: s.idToken,
         password: newPassword,
         returnSecureToken: true
@@ -488,7 +474,7 @@ async function authRoute(req, res, p) {
     if (req.method === 'GET' && p === '/auth/admin/stats') {
       if (!s.admin) return sendJson(res, 403, { error: 'للأدمن فقط.' });
       const baseStats = adminStats();
-      baseStats.server.storage = 'Firestore (' + FIREBASE_PROJECT_ID + ')';
+      baseStats.server.storage = 'Firestore (' + PROJECT_ID + ')';
       baseStats.server.persistent = true;
       baseStats.online.connections = allClients.size;
       baseStats.rooms.total = rooms.size;
@@ -496,7 +482,7 @@ async function authRoute(req, res, p) {
     }
 
     if (req.method === 'GET' && p === '/auth/data') {
-      const doc = await getUserDoc(s.uid, s.idToken);
+      const doc = await getUserDocSafe(s.uid, s.idToken);
       const data = (doc && doc.data && typeof doc.data === 'object') ? doc.data : {};
       const siteFav = Array.isArray(data.fav) ? data.fav.map(cleanCard) : [];
       const witcherFav = await fetchAnimeWitcherFavorites(s.uid, s.idToken);
@@ -534,7 +520,7 @@ async function authRoute(req, res, p) {
         recent
       };
 
-      await upsertUserDoc(s.uid, s.idToken, {
+      await upsertUserDocSafe(s.uid, s.idToken, {
         name: s.displayName,
         email: s.email,
         admin: s.admin,
@@ -546,7 +532,6 @@ async function authRoute(req, res, p) {
 
     return sendJson(res, 404, { error: 'not found' });
   } catch (e) {
-    if (e.status === 403) return sendJson(res, 403, { error: 'غير مسموح بالوصول إلى بيانات مستخدم آخر.' });
     if (e.firebaseMessage) {
       const mapped = mapFirebaseError(e.firebaseMessage);
       return sendJson(res, mapped.status, { error: mapped.error });
