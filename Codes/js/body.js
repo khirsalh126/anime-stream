@@ -177,8 +177,12 @@
     local.concat(remote).forEach(function (x) {
       if (!x || x.id == null) return;
       var k = String(x.id);
-      if (ids[k]) return;
-      ids[k] = 1; out.push(x);
+      if (ids[k] !== undefined) {
+        var o = out[ids[k]];
+        if (o && !o.poster && x.poster) o.poster = x.poster;
+        return;
+      }
+      ids[k] = out.length; out.push(x);
     });
     return out.slice(0, max);
   }

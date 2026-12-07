@@ -139,7 +139,13 @@ function cardHTML(it,i,prog){
 }
 function bindCards(){
  app.querySelectorAll('.card').forEach(function(c){
-  c.onclick=function(){location.hash='#/anime/'+encodeURIComponent(c.dataset.id)};
+  const im=c.querySelector('img');
+  if(im)im.onerror=function(){this.style.visibility='hidden'};
+  c.onclick=function(){
+   const id=c.dataset.id,t=c.querySelector('.t');
+   api('/anime/'+encodeURIComponent(id)).then(function(){location.hash='#/anime/'+encodeURIComponent(id)})
+    .catch(function(){if(t)goSearch(t.textContent.replace(/ — حلقة.*$/,''));else location.hash='#/anime/'+encodeURIComponent(id)});
+  };
  });
 }
 function skeleton(n){let s='';for(let i=0;i<n;i++)s+='<div class="sk"></div>';return '<div class="grid">'+s+'</div>'}

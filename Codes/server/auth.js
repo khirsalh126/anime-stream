@@ -4,6 +4,8 @@ const https = require('https');
 const { readBody, sendJson } = require('./http-utils');
 const { adminStats, checkAdminSecret, secretError } = require('./admin');
 const { STATS, rooms, allClients } = require('./state');
+const SRC = require('./source');
+const { pickPoster } = require('./anime-api');
 
 // نفس بيانات المشروع والربط من كود البايثون
 const API_KEY = process.env.FIREBASE_API_KEY || 'AIzaSyAcbWRwfFNnCpoydDXlEALWnM_TYVcJOMU';
@@ -266,11 +268,54 @@ async function findFavoritesUserDocId(uid, idToken) {
   return null;
 }
 
+function firstStr(o, keys) {
+  for (const k of keys) {
+    const v = o[k];
+    if (typeof v === 'string' && v.trim()) return v.trim();
+    if (typeof v === 'number') return String(v);
+  }
+  return '';
+}
+
+// يرجّع أول معرّف لأنمي موجود فعلاً في anime_list، وإلا يدوّر بالاسم
+async function resolveFavAnime(f, fallbackId) {
+  const idKeys = ['anime_doc_id', 'animeDocId', 'anime_id', 'animeId', 'doc_id', 'docId', 'objectID', '_firestore_id', 'id'];
+  const cands = [];
+  for (const k of idKeys) {
+    const v = f[k];
+    if (v != null && String(v).trim()) cands.push(String(v).trim());
+  }
+  for (const k of ['path', 'doc_ref', 'ref', 'anime_ref']) {
+    if (typeof f[k] === 'string' && f[k]) cands.push(f[k].split('/').pop());
+  }
+  if (fallbackId) cands.push(fallbackId);
+
+  const title = firstStr(f, ['name', 'title', 'name_en', 'english_title']);
+  for (const id of [...new Set(cands)]) {
+    try {
+      const doc = await SRC.getAnimeDocument(id);
+      if (doc) return { id, doc, title };
+    } catch {}
+  }
+  if (title) {
+    try {
+      const hits = await SRC.searchAnime(title, 3);
+      if (hits && hits[0] && hits[0]._firestore_id) {
+        const id = String(hits[0]._firestore_id);
+        let doc = null;
+        try { doc = await SRC.getAnimeDocument(id); } catch {}
+        return { id, doc, title, hit: hits[0] };
+      }
+    } catch {}
+  }
+  return { id: cands[0] || title, doc: null, title };
+}
+
 async function fetchAnimeWitcherFavorites(uid, idToken) {
   const docId = await findFavoritesUserDocId(uid, idToken);
   if (!docId) return [];
 
-  const items = [];
+  const raw = [];
   let pageToken = '';
   let guard = 0;
   do {
@@ -283,40 +328,54 @@ async function fetchAnimeWitcherFavorites(uid, idToken) {
     } catch {
       break;
     }
-    const docs = Array.isArray(res?.documents) ? res.documents : [];
-    for (const d of docs) {
-      const f = docToObject(d);
-      const docNameParts = String(d.name || '').split('/');
-      const fallbackId = docNameParts[docNameParts.length - 1] || '';
-      const animeId = String(f.anime_doc_id || f.animeId || f.id || fallbackId || '').trim();
-      const title = String(f.name || f.title || '').trim();
-      if (!animeId && !title) continue;
-      items.push(cleanCard({
-        id: animeId || title,
-        title: title || animeId,
-        poster: String(f.image || f.poster || ''),
-        malScore: typeof f.malScore === 'number' ? f.malScore : null,
-        kind: f.type ? String(f.type) : undefined
-      }));
+    for (const d of (Array.isArray(res?.documents) ? res.documents : [])) {
+      const parts = String(d.name || '').split('/');
+      raw.push({ f: docToObject(d), fallbackId: parts[parts.length - 1] || '' });
     }
     pageToken = res?.nextPageToken || '';
   } while (pageToken && ++guard < 20);
 
-  return items;
+  const out = new Array(raw.length);
+  let i = 0;
+  async function worker() {
+    while (i < raw.length) {
+      const idx = i++;
+      const { f, fallbackId } = raw[idx];
+      try {
+        const r = await resolveFavAnime(f, fallbackId);
+        // الصورة: من بيانات المفضلة أولاً، وبعدين من مستند الأنمي نفسه
+        let poster = pickPoster(f, false) || pickPoster(f, true);
+        if (!poster && r.doc) poster = pickPoster(r.doc, false) || pickPoster(r.doc, true);
+        if (!poster && r.hit) poster = pickPoster(r.hit, false) || pickPoster(r.hit, true);
+        const title = r.title || firstStr(r.doc || {}, ['name', 'title', 'name_en']) || String(r.id || '');
+        if (!r.id && !title) continue;
+        const score = typeof f.malScore === 'number' ? f.malScore : (typeof r.doc?.malScore === 'number' ? r.doc.malScore : null);
+        out[idx] = cleanCard({
+          id: r.id || title,
+          title,
+          poster,
+          malScore: score,
+          kind: (f.type || f.kind) ? String(f.type || f.kind) : undefined
+        });
+      } catch {}
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(6, raw.length) }, worker));
+  return out.filter(Boolean);
 }
 
+// لو المعرّف مكرر نفضّل النسخة اللي فيها صورة
 function mergeCards(primaryList, secondaryList, max = 500) {
-  const seen = new Set();
-  const out = [];
+  const map = new Map();
   for (const item of [...(primaryList || []), ...(secondaryList || [])]) {
     if (!item || item.id == null) continue;
     const key = String(item.id);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(cleanCard(item));
-    if (out.length >= max) break;
+    const c = cleanCard(item);
+    const old = map.get(key);
+    if (!old) map.set(key, c);
+    else if (!old.poster && c.poster) map.set(key, Object.assign({}, old, { poster: c.poster, malScore: old.malScore ?? c.malScore }));
   }
-  return out;
+  return [...map.values()].slice(0, max);
 }
 
 async function authRoute(req, res, p) {

@@ -306,4 +306,4 @@ async function computeNormalizedJson(reqUrl) {
   return null;
 }
 
-module.exports = { computeNormalizedJson, resolveTarget, upJson };
+module.exports = { computeNormalizedJson, resolveTarget, upJson, pickPoster, resolveImgUrl };
