@@ -18,7 +18,8 @@ const AL = 'ar-EG,ar;q=0.9,en-US;q=0.8';
 // يُفضّل ضبط ADMIN_SECRET و FIREBASE_API_KEY في متغيرات البيئة (Environment / Secrets)
 const ADMIN_SECRET = process.env.ADMIN_SECRET || '';
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'animewitcher-1c66d';
-const FIREBASE_API_KEY = process.env.FIREBASE_API_KEY || '';
+// مفتاح Firebase Web مش سري (بيتحط في تطبيقات الويب)؛ وتقدر تغيّره من متغير البيئة. قيّده من Google Cloud Console.
+const FIREBASE_API_KEY = process.env.FIREBASE_API_KEY || 'AIzaSyAcbWRwfFNnCpoydDXlEALWnM_TYVcJOMU';
 
 module.exports = {
   ROOT,
