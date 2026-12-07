@@ -311,7 +311,17 @@ async function resolveFavAnime(f, fallbackId) {
   return { id: cands[0] || title, doc: null, title };
 }
 
+const favCache = new Map();
 async function fetchAnimeWitcherFavorites(uid, idToken) {
+  const hit = favCache.get(uid);
+  if (hit && hit.exp > Date.now()) return hit.data;
+  const data = await fetchAnimeWitcherFavoritesRaw(uid, idToken);
+  if (favCache.size > 200) favCache.clear();
+  favCache.set(uid, { data, exp: Date.now() + 10 * 60000 });
+  return data;
+}
+
+async function fetchAnimeWitcherFavoritesRaw(uid, idToken) {
   const docId = await findFavoritesUserDocId(uid, idToken);
   if (!docId) return [];
 
@@ -342,6 +352,20 @@ async function fetchAnimeWitcherFavorites(uid, idToken) {
       const idx = i++;
       const { f, fallbackId } = raw[idx];
       try {
+        // مسار سريع: لو فيه ID وصورة جاهزين مفيش طلبات شبكة (الـ ID الغلط بيتصلّح لما الأنمي يتفتح)
+        const quickId = firstStr(f, ['anime_doc_id', 'animeDocId', 'anime_id', 'animeId', 'doc_id', 'docId', 'objectID', '_firestore_id', 'id']) || fallbackId;
+        const quickPoster = pickPoster(f, false) || pickPoster(f, true);
+        const quickTitle = firstStr(f, ['name', 'title', 'name_en', 'english_title']);
+        if (quickId && quickPoster && quickTitle) {
+          out[idx] = cleanCard({
+            id: quickId,
+            title: quickTitle,
+            poster: quickPoster,
+            malScore: typeof f.malScore === 'number' ? f.malScore : null,
+            kind: (f.type || f.kind) ? String(f.type || f.kind) : undefined
+          });
+          continue;
+        }
         const r = await resolveFavAnime(f, fallbackId);
         // الصورة: من بيانات المفضلة أولاً، وبعدين من مستند الأنمي نفسه
         let poster = pickPoster(f, false) || pickPoster(f, true);
@@ -360,7 +384,7 @@ async function fetchAnimeWitcherFavorites(uid, idToken) {
       } catch {}
     }
   }
-  await Promise.all(Array.from({ length: Math.min(6, raw.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(3, raw.length) }, worker));
   return out.filter(Boolean);
 }
 
