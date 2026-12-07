@@ -137,14 +137,36 @@ function cardHTML(it,i,prog){
   (prog?'<div class="pg" style="width:'+prog+'%"></div>':'')+
   '</div><div class="t">'+esc(it.title)+(it.ep?' — حلقة '+esc(it.ep):'')+'</div></div>';
 }
+
+function normT(x){return String(x||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'')}
+/* يفتح صفحة الأنمي بالـ ID، ولو الـ ID غلط يجيب الصحيح بالاسم ويصلّحه في المفضلة */
+async function openAnime(id,title){
+ try{await api('/anime/'+encodeURIComponent(id));location.hash='#/anime/'+encodeURIComponent(id);return}catch(e){}
+ try{
+  const r=await api('/search?type=anime&q='+encodeURIComponent(title)+'&sort=&page=0');
+  const items=(r&&r.items)||[];
+  const n=normT(title);
+  const hit=items.find(function(x){return normT(x.title)===n})||items[0];
+  if(hit&&hit.id){
+   const i=FAV.findIndex(function(x){return String(x.id)===String(id)});
+   if(i>=0){
+    FAV[i].id=String(hit.id);
+    if(!FAV[i].poster&&hit.poster)FAV[i].poster=hit.poster;
+    const seen={};FAV=FAV.filter(function(x){const k=String(x.id);if(seen[k])return false;seen[k]=1;return true});
+    sv('fav',FAV);
+   }
+   location.hash='#/anime/'+encodeURIComponent(hit.id);return;
+  }
+ }catch(e){}
+ goSearch(title);
+}
 function bindCards(){
  app.querySelectorAll('.card').forEach(function(c){
   const im=c.querySelector('img');
   if(im)im.onerror=function(){this.style.visibility='hidden'};
   c.onclick=function(){
-   const id=c.dataset.id,t=c.querySelector('.t');
-   api('/anime/'+encodeURIComponent(id)).then(function(){location.hash='#/anime/'+encodeURIComponent(id)})
-    .catch(function(){if(t)goSearch(t.textContent.replace(/ — حلقة.*$/,''));else location.hash='#/anime/'+encodeURIComponent(id)});
+   const t=c.querySelector('.t');
+   openAnime(c.dataset.id,t?t.textContent.replace(/ — حلقة.*$/,''):'');
   };
  });
 }
