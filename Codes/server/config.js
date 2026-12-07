@@ -15,6 +15,21 @@ const ROOM_TTL = Number(process.env.ROOM_TTL_MIN || 360) * 60000;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36';
 const AL = 'ar-EG,ar;q=0.9,en-US;q=0.8';
 
-const ADMIN_SECRET = process.env.ADMIN_SECRET || 'khir123#/*';
+// يُفضّل ضبط ADMIN_SECRET و FIREBASE_API_KEY في متغيرات البيئة (Environment / Secrets)
+const ADMIN_SECRET = process.env.ADMIN_SECRET || '';
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'animewitcher-1c66d';
+const FIREBASE_API_KEY = process.env.FIREBASE_API_KEY || '';
 
-module.exports = { ROOT, LOCAL_API, ADMIN_SECRET, AL, MAX_PAYLOAD, PORT, ROOM_TTL, UA, UPSTREAM };
+module.exports = {
+  ROOT,
+  LOCAL_API,
+  ADMIN_SECRET,
+  FIREBASE_PROJECT_ID,
+  FIREBASE_API_KEY,
+  AL,
+  MAX_PAYLOAD,
+  PORT,
+  ROOM_TTL,
+  UA,
+  UPSTREAM
+};

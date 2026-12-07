@@ -1,7 +1,7 @@
 // الحسابات ولوحة الإدارة وأزرار المشغل
 (function clientBody() {
   var X = window.__AS || { meta: null };
-  var TK = 'authToken', ACC = null, ACC_ADM = false;
+  var TK = 'authToken', ACC = null, ACC_EMAIL = '', ACC_ADM = false;
   function g(id) { return document.getElementById(id); }
   function E(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -58,8 +58,9 @@
   mdl.onclick = function (e) { if (e.target === mdl) mdl.classList.remove('on'); };
 
   function paintBtn() {
-    var ch = ACC ? (Array.from(ACC)[0] || '').toUpperCase() : '';
-    ab.innerHTML = '<span class="av">' + (ACC ? E(ch) : ic('user')) + '</span><span>' + (ACC ? E(ACC) : 'تسجيل الدخول') + '</span>';
+    var label = ACC || ACC_EMAIL || '';
+    var ch = label ? (Array.from(label)[0] || '').toUpperCase() : '';
+    ab.innerHTML = '<span class="av">' + (label ? E(ch) : ic('user')) + '</span><span>' + (label ? E(label) : 'تسجيل الدخول') + '</span>';
   }
   paintBtn();
 
@@ -67,59 +68,102 @@
   function draw() {
     if (ACC) {
       mdl.innerHTML = '<div class="box glass"><h2>حسابي</h2>' +
-        '<p class="sub">مسجّل باسم <b>' + E(ACC) + '</b>' + (ACC_ADM ? ' <span class="adm-pill">أدمن</span>' : '') + '<br>المفضلة والسجل والحلقات المشاهدة بتتحفظ على حسابك.</p>' +
-        (ACC_ADM ? '<button class="btn pri wide" id="aAdmin">لوحة الإدارة</button>' : '') +
+        '<p class="sub">مسجّل باسم <b>' + E(ACC) + '</b>' + (ACC_ADM ? ' <span class="adm-pill">أدمن</span>' : '') +
+        (ACC_EMAIL ? '<br><small>' + E(ACC_EMAIL) + '</small>' : '') +
+        '<br>المفضلة والسجل والحلقات المشاهدة بتتحفظ على Firestore.</p>' +
+        '<label>تغيير كلمة المرور</label>' +
+        '<input class="in" id="aNewPw" type="password" dir="ltr" maxlength="64" placeholder="كلمة المرور الجديدة (6 أحرف+)" autocomplete="new-password">' +
+        '<div class="err" id="aE"></div>' +
+        '<button class="btn pri wide" id="aChgPw">حفظ كلمة المرور الجديدة</button>' +
+        (ACC_ADM ? '<button class="btn wide" id="aAdmin">لوحة الإدارة</button>' : '') +
         '<button class="btn wide" id="aOut">تسجيل الخروج</button>' +
         '<button class="btn wide" id="aClose">إغلاق</button></div>';
+      g('aChgPw').onclick = changePw;
       g('aOut').onclick = logout;
       if (g('aAdmin')) g('aAdmin').onclick = function () { mdl.classList.remove('on'); openAdmin(); };
     } else {
       mdl.innerHTML = '<div class="box glass"><h2>حسابك</h2>' +
         '<div class="qs"><button data-m="login" class="' + (mode === 'login' ? 'on' : '') + '">تسجيل الدخول</button>' +
-        '<button data-m="reg" class="' + (mode === 'reg' ? 'on' : '') + '">حساب جديد</button></div>' +
-        '<label>اسم المستخدم</label><input class="in" id="aU" dir="ltr" maxlength="20" autocomplete="username">' +
-        '<label>كلمة المرور</label><input class="in" id="aP" type="password" dir="ltr" maxlength="64" autocomplete="' + (mode === 'reg' ? 'new-password' : 'current-password') + '">' +
-        '<label class="chk"><input type="checkbox" id="aAdm"> أنا أدمن</label>' +
-        '<div id="aSW" style="display:none"><label>كلمة سر المكوّرين</label><input class="in" id="aS" type="password" dir="ltr" maxlength="100" autocomplete="off"></div>' +
+        '<button data-m="reg" class="' + (mode === 'reg' ? 'on' : '') + '">حساب جديد</button>' +
+        '<button data-m="reset" class="' + (mode === 'reset' ? 'on' : '') + '">نسيت كلمة السر</button></div>' +
+        '<label>البريد الإلكتروني</label><input class="in" id="aEm" type="email" dir="ltr" maxlength="120" autocomplete="email">' +
+        (mode === 'reg'
+          ? '<label>اسم المستخدم</label><input class="in" id="aU" dir="ltr" maxlength="20" autocomplete="username">'
+          : '') +
+        (mode !== 'reset'
+          ? '<label>كلمة المرور</label><input class="in" id="aP" type="password" dir="ltr" maxlength="64" autocomplete="' + (mode === 'reg' ? 'new-password' : 'current-password') + '">'
+          : '') +
+        (mode !== 'reset'
+          ? '<label class="chk"><input type="checkbox" id="aAdm"> أنا أدمن</label>' +
+            '<div id="aSW" style="display:none"><label>كلمة سر الأدمن</label><input class="in" id="aS" type="password" dir="ltr" maxlength="100" autocomplete="off"></div>'
+          : '') +
         '<div class="err" id="aE"></div>' +
-        '<button class="btn pri wide" id="aGo">' + (mode === 'reg' ? 'إنشاء الحساب' : 'دخول') + '</button>' +
+        '<button class="btn pri wide" id="aGo">' + (mode === 'reg' ? 'إنشاء الحساب' : (mode === 'reset' ? 'إرسال رابط الاستعادة' : 'دخول')) + '</button>' +
         '<button class="btn wide" id="aClose">إغلاق</button></div>';
       mdl.querySelectorAll('[data-m]').forEach(function (b) {
         b.onclick = function () { mode = b.getAttribute('data-m'); draw(); };
       });
       g('aGo').onclick = submit;
-      g('aAdm').onchange = function () { g('aSW').style.display = this.checked ? '' : 'none'; };
-      ['aU', 'aP', 'aS'].forEach(function (id) {
-        g(id).onkeydown = function (e) { if (e.key === 'Enter') submit(); };
+      if (g('aAdm')) g('aAdm').onchange = function () { g('aSW').style.display = this.checked ? '' : 'none'; };
+      ['aEm', 'aU', 'aP', 'aS'].forEach(function (id) {
+        var el = g(id); if (el) el.onkeydown = function (e) { if (e.key === 'Enter') submit(); };
       });
     }
     g('aClose').onclick = function () { mdl.classList.remove('on'); };
   }
   ab.onclick = function () { draw(); mdl.classList.add('on'); };
 
+  function changePw() {
+    var np = (g('aNewPw') && g('aNewPw').value) || '', err = g('aE');
+    err.textContent = '';
+    if (np.length < 6) { err.textContent = 'كلمة المرور الجديدة 6 أحرف على الأقل.'; return; }
+    http('POST', '/auth/change-password', { newPassword: np }).then(function (r) {
+      T(r.message || 'تم تغيير كلمة المرور بنجاح');
+      mdl.classList.remove('on');
+    }).catch(function (e) { err.textContent = e.message; });
+  }
+
   function submit() {
-    var u = g('aU').value.trim(), p = g('aP').value, go = g('aGo');
-    g('aE').textContent = '';
-    if (!u || !p) { g('aE').textContent = 'اكتب اسم المستخدم وكلمة المرور.'; return; }
+    var em = (g('aEm') && g('aEm').value.trim()) || '';
+    var u = (g('aU') && g('aU').value.trim()) || '';
+    var p = (g('aP') && g('aP').value) || '';
+    var go = g('aGo'), err = g('aE');
+    err.textContent = '';
+    if (!em) { err.textContent = 'اكتب البريد الإلكتروني.'; return; }
+    if (mode === 'reset') {
+      go.disabled = true;
+      http('POST', '/auth/reset-password', { email: em }).then(function (r) {
+        go.disabled = false;
+        T(r.message || 'تم إرسال رابط الاستعادة');
+        mode = 'login'; draw();
+      }).catch(function (e) {
+        err.textContent = e.message;
+        go.disabled = false;
+      });
+      return;
+    }
+    if (!p) { err.textContent = 'اكتب كلمة المرور.'; return; }
     go.disabled = true;
-    var body = { username: u, password: p }, am = g('aAdm');
+    var body = { email: em, username: u, password: p }, am = g('aAdm');
     if (am && am.checked) {
       body.admin = true; body.adminSecret = g('aS').value;
-      if (!body.adminSecret) { g('aE').textContent = 'اكتب كلمة سر المكوّرين.'; go.disabled = false; return; }
+      if (!body.adminSecret) { err.textContent = 'اكتب كلمة سر الأدمن.'; go.disabled = false; return; }
     }
     http('POST', mode === 'reg' ? '/auth/register' : '/auth/login', body).then(function (r) {
       try { localStorage.setItem(TK, r.token); } catch (e) {}
-      ACC = r.name; ACC_ADM = !!r.admin; paintAdmin(); paintBtn(); mdl.classList.remove('on'); names(); pull();
+      ACC = r.name; ACC_EMAIL = r.email || em; ACC_ADM = !!r.admin;
+      paintAdmin(); paintBtn(); mdl.classList.remove('on'); names(); pull();
       T('أهلاً ' + r.name);
     }).catch(function (e) {
       var el = g('aE'); if (el) el.textContent = e.message;
       if (go) go.disabled = false;
     });
   }
+
   function logout() {
     http('POST', '/auth/logout').catch(function () {}).then(function () {
       try { localStorage.removeItem(TK); } catch (e) {}
-      ACC = null; ACC_ADM = false; paintAdmin(); lastPushed = ''; paintBtn(); names(); mdl.classList.remove('on');
+      ACC = null; ACC_EMAIL = ''; ACC_ADM = false; paintAdmin(); lastPushed = ''; paintBtn(); names(); mdl.classList.remove('on');
       T('تم تسجيل الخروج');
     });
   }
@@ -182,7 +226,8 @@
 
   if (tk()) {
     http('GET', '/auth/me').then(function (r) {
-      ACC = r.name; ACC_ADM = !!r.admin; paintAdmin(); paintBtn(); names(); pull();
+      ACC = r.name; ACC_EMAIL = r.email || ''; ACC_ADM = !!r.admin;
+      paintAdmin(); paintBtn(); names(); pull();
     }).catch(function (e) {
       if (e && e.status === 401) { try { localStorage.removeItem(TK); } catch (x) {} }
     });

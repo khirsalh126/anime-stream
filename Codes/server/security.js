@@ -13,7 +13,8 @@ function scrub(t) {
   return t;
 }
 
-const API_SECRET = crypto.createHash('sha256').update('as-api|' + ADMIN_SECRET).digest();
+if (!ADMIN_SECRET) console.warn('تنبيه: ADMIN_SECRET غير مضبوط — دخول الأدمن بالسر معطّل، ومفتاح الـ API عشوائي لكل تشغيل.');
+const API_SECRET = crypto.createHash('sha256').update('as-api|' + (ADMIN_SECRET || crypto.randomBytes(32).toString('hex'))).digest();
 function apiKey(sid) { return crypto.createHmac('sha256', API_SECRET).update(sid).digest(); }
 function skScript() {
   const sid = crypto.randomBytes(12).toString('base64url');

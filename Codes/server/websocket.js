@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const { broadcast, clean, currentTime, frame, historyFor, ownerOf, send, snapshot, systemMessage, usersList, validMeta } = require('./room-utils');
 const { STATS, allClients, rooms } = require('./state');
 const { MAX_PAYLOAD, ROOM_TTL } = require('./config');
-const { userFromToken } = require('./db');
+const { userFromToken } = require('./sessions');
 const { probeAny } = require('./links');
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';

@@ -11,6 +11,7 @@ const secretFails = [];
 function checkAdminSecret(s) {
   const now = Date.now();
   while (secretFails.length && now - secretFails[0] > 900000) secretFails.shift();
+  if (!ADMIN_SECRET) return 'wrong'; // السر غير مضبوط: ممنوع الأدمن بالسر
   if (secretFails.length >= 10) return 'locked';
   const h = x => crypto.createHash('sha256').update(String(x || '')).digest();
   if (crypto.timingSafeEqual(h(s), h(ADMIN_SECRET))) return null;
@@ -106,7 +107,7 @@ function adminStats() {
       dataFile: DB_FILE,
       dataSize,
       persistent: DB_FILE.startsWith('/data'),
-      sessions: Object.values(DB.sessions).filter(s => s.exp > now).length
+      sessions: [...require('./sessions').sessions.values()].filter(s => s.exp > now).length
     }
   };
 }

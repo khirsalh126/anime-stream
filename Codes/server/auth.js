@@ -1,15 +1,25 @@
-// مسارات تسجيل الدخول والحسابات (/auth/)
+// مسارات تسجيل الدخول والحسابات والمفضلة وتغيير كلمة المرور عبر Firebase Auth + Firestore
 const crypto = require('crypto');
+const https = require('https');
 const { readBody, sendJson } = require('./http-utils');
 const { adminStats, checkAdminSecret, secretError } = require('./admin');
-const { DB, hashPw, newSession, saveDB, userFromToken } = require('./db');
-const { STATS } = require('./state');
+const { FIREBASE_PROJECT_ID, FIREBASE_API_KEY } = require('./config');
+const { STATS, rooms, allClients } = require('./state');
+
+const AUTH_BASE = 'https://identitytoolkit.googleapis.com/v1';
+const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/(default)/documents`;
+
+// جلسات مؤقتة في الذاكرة تربط رمز الجلسة بـ idToken و refreshToken و uid الخاص بالمستخدم
+const { sessions } = require('./sessions');
+const SESSION_TTL = 30 * 24 * 3600 * 1000;
 
 const attempts = new Map();
 setInterval(() => {
   const now = Date.now();
   for (const [ip, a] of attempts) if (now - a.t > 600000) attempts.delete(ip);
+  for (const [tok, s] of sessions) if (s.exp < now) sessions.delete(tok);
 }, 600000).unref();
+
 function tooMany(ip) {
   const now = Date.now();
   let a = attempts.get(ip);
@@ -17,7 +27,113 @@ function tooMany(ip) {
   return ++a.n > 20;
 }
 
-const NAME_RE = /^[\p{L}\p{N}_.\-]{3,20}$/u;
+function httpsJson(method, urlStr, bodyObj, headers = {}) {
+  return new Promise((resolve, reject) => {
+    let u;
+    try { u = new URL(urlStr); } catch (e) { return reject(e); }
+    const payload = bodyObj != null ? Buffer.from(JSON.stringify(bodyObj), 'utf8') : null;
+    const reqHeaders = Object.assign({
+      Accept: 'application/json'
+    }, headers);
+    if (payload) {
+      reqHeaders['Content-Type'] = 'application/json; charset=utf-8';
+      reqHeaders['Content-Length'] = payload.length;
+    }
+    const req = https.request({
+      method,
+      hostname: u.hostname,
+      port: Number(u.port) || 443,
+      path: u.pathname + u.search,
+      headers: reqHeaders
+    }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        let parsed = {};
+        try { parsed = raw ? JSON.parse(raw) : {}; } catch { parsed = { raw }; }
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          const msg = parsed?.error?.message || `HTTP ${res.statusCode}`;
+          const err = new Error(msg);
+          err.status = res.statusCode;
+          err.firebaseMessage = msg;
+          return reject(err);
+        }
+        resolve(parsed);
+      });
+    });
+    req.on('error', reject);
+    req.setTimeout(25000, () => req.destroy(new Error('Firebase request timeout')));
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+function requireApiKey(res) {
+  if (!FIREBASE_API_KEY) {
+    sendJson(res, 500, { error: 'لم يتم ضبط FIREBASE_API_KEY في متغيرات البيئة.' });
+    return false;
+  }
+  return true;
+}
+
+function mapFirebaseError(msg) {
+  const code = String(msg || '');
+  if (code.includes('EMAIL_EXISTS')) return { status: 409, error: 'البريد الإلكتروني مستخدم بالفعل.' };
+  if (code.includes('EMAIL_NOT_FOUND') || code.includes('INVALID_PASSWORD') || code.includes('INVALID_LOGIN_CREDENTIALS')) {
+    return { status: 401, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' };
+  }
+  if (code.includes('WEAK_PASSWORD')) return { status: 400, error: 'كلمة المرور ضعيفة (6 أحرف على الأقل).' };
+  if (code.includes('INVALID_EMAIL')) return { status: 400, error: 'صيغة البريد الإلكتروني غير صحيحة.' };
+  if (code.includes('TOO_MANY_ATTEMPTS_TRY_LATER')) return { status: 429, error: 'محاولات كثيرة، حاول لاحقًا.' };
+  if (code.includes('CREDENTIAL_TOO_OLD_LOGIN_AGAIN')) return { status: 401, error: 'يجب تسجيل الدخول مرة أخرى لتغيير كلمة المرور.' };
+  if (code.includes('TOKEN_EXPIRED') || code.includes('INVALID_ID_TOKEN')) return { status: 401, error: 'انتهت الجلسة، سجل الدخول مجددًا.' };
+  return { status: 400, error: code || 'تعذر إتمام العملية.' };
+}
+
+function toFirestoreValue(v) {
+  if (v === null || v === undefined) return { nullValue: null };
+  if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'number') {
+    return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+  }
+  if (Array.isArray(v)) {
+    return { arrayValue: { values: v.map(toFirestoreValue) } };
+  }
+  if (typeof v === 'object') {
+    const fields = {};
+    for (const [k, val] of Object.entries(v)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      if (val !== undefined) fields[k] = toFirestoreValue(val);
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(v) };
+}
+
+function fromFirestoreValue(v) {
+  if (!v || typeof v !== 'object') return v;
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('nullValue' in v) return null;
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(fromFirestoreValue);
+  if ('mapValue' in v) {
+    const out = {};
+    for (const [k, val] of Object.entries(v.mapValue.fields || {})) out[k] = fromFirestoreValue(val);
+    return out;
+  }
+  return null;
+}
+
+function docToObject(doc) {
+  const fields = doc?.fields || {};
+  const out = {};
+  for (const [k, v] of Object.entries(fields)) out[k] = fromFirestoreValue(v);
+  return out;
+}
 
 function cleanCard(o) {
   return {
@@ -31,77 +147,276 @@ function cleanCard(o) {
   };
 }
 
+function createSession({ idToken, refreshToken, uid, email, displayName, admin }) {
+  const token = crypto.randomBytes(24).toString('hex');
+  const now = Date.now();
+  sessions.set(token, {
+    uid,
+    email: email || '',
+    displayName: displayName || (email ? email.split('@')[0] : uid),
+    admin: !!admin,
+    idToken,
+    refreshToken: refreshToken || '',
+    idTokenExp: now + 3500 * 1000,
+    exp: now + SESSION_TTL
+  });
+  return token;
+}
+
+async function getValidSession(bearerToken) {
+  if (!bearerToken || typeof bearerToken !== 'string' || bearerToken.length > 200) return null;
+  const s = sessions.get(bearerToken);
+  if (!s || s.exp < Date.now()) {
+    sessions.delete(bearerToken);
+    return null;
+  }
+  if (Date.now() >= s.idTokenExp && s.refreshToken && FIREBASE_API_KEY) {
+    const params = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: s.refreshToken
+    }).toString();
+    const refRes = await new Promise((resolve, reject) => {
+      const payload = Buffer.from(params, 'utf8');
+      const req = https.request({
+        method: 'POST',
+        hostname: 'securetoken.googleapis.com',
+        port: 443,
+        path: `/v1/token?key=${encodeURIComponent(FIREBASE_API_KEY)}`,
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Length': payload.length
+        }
+      }, res => {
+        const chunks = [];
+        res.on('data', c => chunks.push(c));
+        res.on('end', () => {
+          const txt = Buffer.concat(chunks).toString('utf8');
+          let j = {};
+          try { j = txt ? JSON.parse(txt) : {}; } catch {}
+          if (res.statusCode < 200 || res.statusCode >= 300) return reject(new Error(j?.error?.message || 'REFRESH_FAILED'));
+          resolve(j);
+        });
+      });
+      req.on('error', reject);
+      req.write(payload);
+      req.end();
+    });
+    s.idToken = refRes.id_token || s.idToken;
+    s.refreshToken = refRes.refresh_token || s.refreshToken;
+    s.uid = refRes.user_id || s.uid;
+    s.idTokenExp = Date.now() + (Number(refRes.expires_in || 3600) - 60) * 1000;
+  }
+  return s;
+}
+
+// قراءة/كتابة مستند المستخدم في Firestore مع التحقق الصارم من تطابق uid المالك
+async function getUserDoc(uid, idToken) {
+  const url = `${FIRESTORE_BASE}/users/${encodeURIComponent(uid)}`;
+  try {
+    const doc = await httpsJson('GET', url, null, { Authorization: `Bearer ${idToken}` });
+    const obj = docToObject(doc);
+    if (obj.uid && obj.uid !== uid) {
+      const err = new Error('Forbidden: document ownership mismatch');
+      err.status = 403;
+      throw err;
+    }
+    return obj;
+  } catch (e) {
+    if (e.status === 404) return null;
+    throw e;
+  }
+}
+
+async function upsertUserDoc(uid, idToken, dataObj) {
+  const url = `${FIRESTORE_BASE}/users/${encodeURIComponent(uid)}`;
+  const existing = await getUserDoc(uid, idToken);
+  if (existing && existing.uid && existing.uid !== uid) {
+    const err = new Error('Forbidden: cannot overwrite another user document');
+    err.status = 403;
+    throw err;
+  }
+  const merged = Object.assign({}, existing || {}, dataObj, { uid });
+  const fields = {};
+  for (const [k, v] of Object.entries(merged)) fields[k] = toFirestoreValue(v);
+  await httpsJson('PATCH', url, { fields }, { Authorization: `Bearer ${idToken}` });
+  return merged;
+}
+
 async function authRoute(req, res, p) {
   try {
     const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '';
-    const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
 
     if (req.method === 'POST' && (p === '/auth/register' || p === '/auth/login')) {
+      if (!requireApiKey(res)) return;
       if (tooMany(ip)) return sendJson(res, 429, { error: 'محاولات كثيرة، حاول بعد قليل.' });
 
       let b;
       try { b = JSON.parse((await readBody(req, 4096)) || '{}'); }
       catch { return sendJson(res, 400, { error: 'طلب غير صالح.' }); }
 
-      const name = String(b.username || '').trim();
+      const email = String(b.email || '').trim();
       const pw = String(b.password || '');
-      if (!NAME_RE.test(name)) {
-        return sendJson(res, 400, { error: 'اسم المستخدم من 3 إلى 20 حرف (حروف وأرقام و _ . - فقط).' });
+      const displayName = String(b.username || b.name || '').trim();
+      const wantAdmin = b.admin === true;
+
+      if (!email || !email.includes('@')) {
+        return sendJson(res, 400, { error: 'أدخل بريدًا إلكترونيًا صحيحًا.' });
       }
       if (pw.length < 6 || pw.length > 64) {
         return sendJson(res, 400, { error: 'كلمة المرور من 6 إلى 64 حرف.' });
       }
-      const key = name.toLowerCase();
-      const wantAdmin = b.admin === true;
 
       if (p === '/auth/register') {
         if (wantAdmin) {
           const bad = checkAdminSecret(b.adminSecret);
           if (bad) { const e = secretError(bad); return sendJson(res, e.status, { error: e.error }); }
         }
-        if (Object.keys(DB.users).length >= 10000) return sendJson(res, 503, { error: 'التسجيل مغلق حاليًا.' });
-        const salt = crypto.randomBytes(16).toString('hex');
-        const hash = await hashPw(pw, salt);
-        if (DB.users[key]) return sendJson(res, 409, { error: 'اسم المستخدم مستخدم بالفعل.' });
-        DB.users[key] = { name, salt, hash, created: Date.now(), last: Date.now(), logins: 1, admin: wantAdmin, data: {} };
+        const authRes = await httpsJson('POST', `${AUTH_BASE}/accounts:signUp?key=${encodeURIComponent(FIREBASE_API_KEY)}`, {
+          email,
+          password: pw,
+          returnSecureToken: true
+        });
+        const uid = authRes.localId;
+        const cleanName = displayName || email.split('@')[0];
+
+        if (displayName) {
+          await httpsJson('POST', `${AUTH_BASE}/accounts:update?key=${encodeURIComponent(FIREBASE_API_KEY)}`, {
+            idToken: authRes.idToken,
+            displayName: cleanName,
+            returnSecureToken: false
+          });
+        }
+
+        await upsertUserDoc(uid, authRes.idToken, {
+          name: cleanName,
+          email: authRes.email || email,
+          admin: wantAdmin,
+          created: Date.now(),
+          last: Date.now(),
+          logins: 1,
+          data: { fav: [], hist: [], seen: {}, recent: [] }
+        });
+
         STATS.registers++;
-        saveDB();
-        return sendJson(res, 200, { token: newSession(key), name, admin: wantAdmin });
+        const token = createSession({
+          idToken: authRes.idToken,
+          refreshToken: authRes.refreshToken,
+          uid,
+          email: authRes.email || email,
+          displayName: cleanName,
+          admin: wantAdmin
+        });
+        return sendJson(res, 200, { token, name: cleanName, email: authRes.email || email, uid, admin: wantAdmin });
       }
 
-      const u = DB.users[key];
-      const h = await hashPw(pw, u ? u.salt : '0'.repeat(32));
-      const ok = u && crypto.timingSafeEqual(Buffer.from(h, 'hex'), Buffer.from(u.hash, 'hex'));
-      if (!ok) return sendJson(res, 401, { error: 'اسم المستخدم أو كلمة المرور غير صحيحة.' });
-      if (wantAdmin && !u.admin) {
+      // تسجيل الدخول
+      const signRes = await httpsJson('POST', `${AUTH_BASE}/accounts:signInWithPassword?key=${encodeURIComponent(FIREBASE_API_KEY)}`, {
+        email,
+        password: pw,
+        returnSecureToken: true
+      });
+      const uid = signRes.localId;
+      let userDoc = await getUserDoc(uid, signRes.idToken);
+      let isAdmin = !!(userDoc && userDoc.admin);
+
+      if (wantAdmin && !isAdmin) {
         const bad = checkAdminSecret(b.adminSecret);
         if (bad) { const e = secretError(bad); return sendJson(res, e.status, { error: e.error }); }
-        u.admin = true;
+        isAdmin = true;
       }
-      u.logins = (u.logins || 0) + 1;
-      u.last = Date.now();
+
+      const resolvedName = signRes.displayName || (userDoc && userDoc.name) || displayName || email.split('@')[0];
+      userDoc = await upsertUserDoc(uid, signRes.idToken, {
+        name: resolvedName,
+        email: signRes.email || email,
+        admin: isAdmin,
+        created: (userDoc && userDoc.created) || Date.now(),
+        last: Date.now(),
+        logins: ((userDoc && userDoc.logins) || 0) + 1,
+        data: (userDoc && userDoc.data) || { fav: [], hist: [], seen: {}, recent: [] }
+      });
+
       STATS.logins++;
-      saveDB();
-      return sendJson(res, 200, { token: newSession(key), name: u.name, admin: !!u.admin });
+      const token = createSession({
+        idToken: signRes.idToken,
+        refreshToken: signRes.refreshToken,
+        uid,
+        email: signRes.email || email,
+        displayName: resolvedName,
+        admin: isAdmin
+      });
+      return sendJson(res, 200, { token, name: resolvedName, email: signRes.email || email, uid, admin: isAdmin });
+    }
+
+    // إرسال رابط استعادة كلمة المرور عبر البريد الإلكتروني
+    if (req.method === 'POST' && p === '/auth/reset-password') {
+      if (!requireApiKey(res)) return;
+      let b;
+      try { b = JSON.parse((await readBody(req, 2048)) || '{}'); }
+      catch { return sendJson(res, 400, { error: 'طلب غير صالح.' }); }
+      const email = String(b.email || '').trim();
+      if (!email || !email.includes('@')) return sendJson(res, 400, { error: 'أدخل بريدًا إلكترونيًا صحيحًا.' });
+
+      await httpsJson('POST', `${AUTH_BASE}/accounts:sendOobCode?key=${encodeURIComponent(FIREBASE_API_KEY)}`, {
+        requestType: 'PASSWORD_RESET',
+        email
+      });
+      return sendJson(res, 200, { ok: true, message: 'تم إرسال رابط استعادة كلمة المرور إلى بريدك الإلكتروني.' });
     }
 
     if (req.method === 'POST' && p === '/auth/logout') {
-      if (DB.sessions[bearer]) { delete DB.sessions[bearer]; saveDB(); }
+      if (bearer) sessions.delete(bearer);
       return sendJson(res, 200, { ok: true });
     }
 
-    const who = userFromToken(bearer);
-    if (!who) return sendJson(res, 401, { error: 'غير مسجّل.' });
+    const s = await getValidSession(bearer);
+    if (!s) return sendJson(res, 401, { error: 'غير مسجّل.' });
 
-    if (req.method === 'GET' && p === '/auth/me') return sendJson(res, 200, { name: who.name, admin: who.admin });
+    if (req.method === 'GET' && p === '/auth/me') {
+      return sendJson(res, 200, { name: s.displayName, email: s.email, uid: s.uid, admin: s.admin });
+    }
+
+    // تغيير كلمة المرور للمستخدم الحالي
+    if (req.method === 'POST' && p === '/auth/change-password') {
+      if (!requireApiKey(res)) return;
+      let b;
+      try { b = JSON.parse((await readBody(req, 2048)) || '{}'); }
+      catch { return sendJson(res, 400, { error: 'طلب غير صالح.' }); }
+      const newPassword = String(b.newPassword || '');
+      if (newPassword.length < 6 || newPassword.length > 64) {
+        return sendJson(res, 400, { error: 'كلمة المرور الجديدة يجب أن تكون من 6 إلى 64 حرفًا.' });
+      }
+      const upd = await httpsJson('POST', `${AUTH_BASE}/accounts:update?key=${encodeURIComponent(FIREBASE_API_KEY)}`, {
+        idToken: s.idToken,
+        password: newPassword,
+        returnSecureToken: true
+      });
+      if (upd.idToken) s.idToken = upd.idToken;
+      if (upd.refreshToken) s.refreshToken = upd.refreshToken;
+      s.idTokenExp = Date.now() + (Number(upd.expiresIn || 3600) - 60) * 1000;
+      return sendJson(res, 200, { ok: true, message: 'تم تغيير كلمة المرور بنجاح.' });
+    }
 
     if (req.method === 'GET' && p === '/auth/admin/stats') {
-      if (!who.admin) return sendJson(res, 403, { error: 'للأدمن فقط.' });
-      return sendJson(res, 200, adminStats());
+      if (!s.admin) return sendJson(res, 403, { error: 'للأدمن فقط.' });
+      const baseStats = adminStats();
+      baseStats.server.storage = 'Firestore (' + FIREBASE_PROJECT_ID + ')';
+      baseStats.server.persistent = true;
+      baseStats.online.connections = allClients.size;
+      baseStats.rooms.total = rooms.size;
+      return sendJson(res, 200, baseStats);
     }
 
     if (req.method === 'GET' && p === '/auth/data') {
-      return sendJson(res, 200, DB.users[who.key].data || {});
+      const doc = await getUserDoc(s.uid, s.idToken);
+      const data = (doc && doc.data && typeof doc.data === 'object') ? doc.data : {};
+      return sendJson(res, 200, {
+        fav: Array.isArray(data.fav) ? data.fav : [],
+        hist: Array.isArray(data.hist) ? data.hist : [],
+        seen: (data.seen && typeof data.seen === 'object') ? data.seen : {},
+        recent: Array.isArray(data.recent) ? data.recent : []
+      });
     }
 
     if (req.method === 'PUT' && p === '/auth/data') {
@@ -121,13 +436,30 @@ async function authRoute(req, res, p) {
       }
       const recent = (Array.isArray(b.recent) ? b.recent : []).slice(0, 8).map(x => String(x).slice(0, 100));
 
-      DB.users[who.key].data = { fav: list(b.fav, 500), hist: list(b.hist, 30), seen, recent };
-      saveDB();
+      const payloadData = {
+        fav: list(b.fav, 500),
+        hist: list(b.hist, 30),
+        seen,
+        recent
+      };
+
+      await upsertUserDoc(s.uid, s.idToken, {
+        name: s.displayName,
+        email: s.email,
+        admin: s.admin,
+        last: Date.now(),
+        data: payloadData
+      });
       return sendJson(res, 200, { ok: true });
     }
 
     return sendJson(res, 404, { error: 'not found' });
   } catch (e) {
+    if (e.status === 403) return sendJson(res, 403, { error: 'غير مسموح بالوصول إلى بيانات مستخدم آخر.' });
+    if (e.firebaseMessage) {
+      const mapped = mapFirebaseError(e.firebaseMessage);
+      return sendJson(res, mapped.status, { error: mapped.error });
+    }
     console.error('auth error:', e.message);
     try { sendJson(res, 500, { error: 'خطأ في السيرفر.' }); } catch {}
   }
