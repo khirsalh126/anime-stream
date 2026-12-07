@@ -9,7 +9,7 @@ const { STATS, rooms, allClients } = require('./state');
 const AUTH_BASE = 'https://identitytoolkit.googleapis.com/v1';
 const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/(default)/documents`;
 
-// جلسات مؤقتة في الذاكرة تربط رمز الجلسة بـ idToken و refreshToken و uid الخاص بالمستخدم
+// الجلسات مشتركة مع websocket.js عبر sessions.js
 const { sessions } = require('./sessions');
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 
@@ -209,7 +209,6 @@ async function getValidSession(bearerToken) {
   return s;
 }
 
-// قراءة/كتابة مستند المستخدم في Firestore مع التحقق الصارم من تطابق uid المالك
 async function getUserDoc(uid, idToken) {
   const url = `${FIRESTORE_BASE}/users/${encodeURIComponent(uid)}`;
   try {
@@ -240,6 +239,97 @@ async function upsertUserDoc(uid, idToken, dataObj) {
   for (const [k, v] of Object.entries(merged)) fields[k] = toFirestoreValue(v);
   await httpsJson('PATCH', url, { fields }, { Authorization: `Bearer ${idToken}` });
   return merged;
+}
+
+// البحث عن مستند المستخدم في AnimeWitcher بناءً على uid الفعلي فقط
+async function findAnimeWitcherUserDocId(uid, idToken) {
+  try {
+    const rows = await httpsJson(
+      'POST',
+      `${FIRESTORE_BASE}:runQuery`,
+      {
+        structuredQuery: {
+          from: [{ collectionId: 'users' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'uid' },
+              op: 'EQUAL',
+              value: { stringValue: String(uid) }
+            }
+          },
+          limit: 1
+        }
+      },
+      { Authorization: `Bearer ${idToken}` }
+    );
+    if (Array.isArray(rows)) {
+      for (const row of rows) {
+        const doc = row?.document;
+        if (!doc) continue;
+        const obj = docToObject(doc);
+        if (obj.uid !== uid) continue;
+        const parts = String(doc.name || '').split('/');
+        const idx = parts.indexOf('users');
+        if (idx !== -1 && parts[idx + 1]) return parts[idx + 1];
+      }
+    }
+  } catch {}
+  return null;
+}
+
+// جلب مفضلة المستخدم من AnimeWitcher (users/{docId}/fav_anime) وتحويلها لصيغة كروت الموقع
+async function fetchAnimeWitcherFavorites(uid, idToken) {
+  const docId = await findAnimeWitcherUserDocId(uid, idToken);
+  if (!docId) return [];
+
+  const items = [];
+  let pageToken = '';
+  let guard = 0;
+  do {
+    const qs = new URLSearchParams({ pageSize: '300' });
+    if (pageToken) qs.set('pageToken', pageToken);
+    const url = `${FIRESTORE_BASE}/users/${encodeURIComponent(docId)}/fav_anime?${qs.toString()}`;
+    let res;
+    try {
+      res = await httpsJson('GET', url, null, { Authorization: `Bearer ${idToken}` });
+    } catch (e) {
+      if (e.status === 403 || e.status === 404) break;
+      throw e;
+    }
+    const docs = Array.isArray(res?.documents) ? res.documents : [];
+    for (const d of docs) {
+      const f = docToObject(d);
+      const docNameParts = String(d.name || '').split('/');
+      const fallbackId = docNameParts[docNameParts.length - 1] || '';
+      const animeId = String(f.anime_doc_id || f.animeId || f.id || fallbackId || '').trim();
+      const title = String(f.name || f.title || '').trim();
+      if (!animeId && !title) continue;
+      items.push(cleanCard({
+        id: animeId || title,
+        title: title || animeId,
+        poster: String(f.image || f.poster || ''),
+        malScore: typeof f.malScore === 'number' ? f.malScore : null,
+        kind: f.type ? String(f.type) : undefined
+      }));
+    }
+    pageToken = res?.nextPageToken || '';
+  } while (pageToken && ++guard < 20);
+
+  return items;
+}
+
+function mergeCards(primaryList, secondaryList, max = 500) {
+  const seen = new Set();
+  const out = [];
+  for (const item of [...(primaryList || []), ...(secondaryList || [])]) {
+    if (!item || item.id == null) continue;
+    const key = String(item.id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleanCard(item));
+    if (out.length >= max) break;
+  }
+  return out;
 }
 
 async function authRoute(req, res, p) {
@@ -310,7 +400,6 @@ async function authRoute(req, res, p) {
         return sendJson(res, 200, { token, name: cleanName, email: authRes.email || email, uid, admin: wantAdmin });
       }
 
-      // تسجيل الدخول
       const signRes = await httpsJson('POST', `${AUTH_BASE}/accounts:signInWithPassword?key=${encodeURIComponent(FIREBASE_API_KEY)}`, {
         email,
         password: pw,
@@ -349,7 +438,6 @@ async function authRoute(req, res, p) {
       return sendJson(res, 200, { token, name: resolvedName, email: signRes.email || email, uid, admin: isAdmin });
     }
 
-    // إرسال رابط استعادة كلمة المرور عبر البريد الإلكتروني
     if (req.method === 'POST' && p === '/auth/reset-password') {
       if (!requireApiKey(res)) return;
       let b;
@@ -377,7 +465,6 @@ async function authRoute(req, res, p) {
       return sendJson(res, 200, { name: s.displayName, email: s.email, uid: s.uid, admin: s.admin });
     }
 
-    // تغيير كلمة المرور للمستخدم الحالي
     if (req.method === 'POST' && p === '/auth/change-password') {
       if (!requireApiKey(res)) return;
       let b;
@@ -411,8 +498,12 @@ async function authRoute(req, res, p) {
     if (req.method === 'GET' && p === '/auth/data') {
       const doc = await getUserDoc(s.uid, s.idToken);
       const data = (doc && doc.data && typeof doc.data === 'object') ? doc.data : {};
+      const siteFav = Array.isArray(data.fav) ? data.fav.map(cleanCard) : [];
+      const witcherFav = await fetchAnimeWitcherFavorites(s.uid, s.idToken);
+      const mergedFav = mergeCards(siteFav, witcherFav, 500);
+
       return sendJson(res, 200, {
-        fav: Array.isArray(data.fav) ? data.fav : [],
+        fav: mergedFav,
         hist: Array.isArray(data.hist) ? data.hist : [],
         seen: (data.seen && typeof data.seen === 'object') ? data.seen : {},
         recent: Array.isArray(data.recent) ? data.recent : []
