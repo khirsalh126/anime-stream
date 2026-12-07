@@ -622,6 +622,17 @@ async function playEp(idx){
    const t=keep?v.currentTime:0;
    const sp=Number($('sp').value);
    v.src=playUrl(l,pk);
+   // لو الفيديو علّق أكتر من 10 ثواني نعيد التحميل من نفس المكان (3 مرات بالكتير)
+   clearTimeout(v._wt);
+   if(!keep)v._rt=0;
+   v.onwaiting=function(){
+    clearTimeout(v._wt);
+    v._wt=setTimeout(function(){
+     if(v.paused||v.readyState>=3||(v._rt||0)>=3)return;
+     v._rt=(v._rt||0)+1;set(true);
+    },10000);
+   };
+   v.onplaying=function(){clearTimeout(v._wt);v._rt=0};
    v.onloadedmetadata=function(){
     w.style.display='none';
     if(t)v.currentTime=t;

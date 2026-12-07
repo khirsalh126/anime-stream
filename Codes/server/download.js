@@ -265,12 +265,23 @@ async function downloadProxy(req, res) {
 
 // ===== التشغيل =====
 // بيرجع true لو الرابط رابط تشغيل وتم الرد عليه
+// بنقسّم الفيديو لقطع صغيرة: كل طلب Range بيتردّ عليه بقطعة قصيرة بدل اتصال طويل،
+// عشان حدود وقت الدالة (Vercel) أو قطع الاتصال من المصدر مايوقفوش الفيديو في نص الحلقة
+const CHUNK = 6 * 1024 * 1024;
+function clampRange(h) {
+  const m = /^bytes=(\d+)-(\d*)$/.exec(String(h || '').trim());
+  if (!m) return h;
+  const start = Number(m[1]);
+  const end = m[2] === '' ? Infinity : Number(m[2]);
+  return 'bytes=' + start + '-' + Math.min(end, start + CHUNK - 1);
+}
+
 async function streamProxy(req, res, reqUrl) {
   const m = String(reqUrl || req.url).match(STREAM_RE);
   if (!m) return false;
 
   const wantQ = parseQuality(new URLSearchParams(m[3] || '').get('quality'));
-  const { list, hit, tried } = await openSource(m[1], m[2], wantQ, req.headers.range, 'stream');
+  const { list, hit, tried } = await openSource(m[1], m[2], wantQ, clampRange(req.headers.range), 'stream');
   if (!hit) {
     console.log('stream: all failed (' + tried + ' tries, ' + list.servers + ' servers) at ' + (wantQ || 'any') + 'p');
     sendJson(res, 502, { error: 'no_working_source', quality: wantQ ? wantQ + 'p' : '', tried, available: list.available });
