@@ -18,6 +18,7 @@ const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${encodeURI
 
 // الجلسات مشتركة مع websocket.js عبر sessions.js
 const { sessions } = require('./sessions');
+const { saveDB } = require('./db');
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 
 const attempts = new Map();
@@ -202,6 +203,7 @@ async function getValidSession(bearerToken) {
       s.idToken = refRes.id_token || s.idToken;
       s.refreshToken = refRes.refresh_token || s.refreshToken;
       s.idTokenExp = Date.now() + (Number(refRes.expires_in || 3600) - 60) * 1000;
+      saveDB(); // نحفظ التوكن الجديد
     } catch {}
   }
   return s;
