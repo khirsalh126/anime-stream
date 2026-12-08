@@ -385,15 +385,20 @@ function matchItem(items, names) {
   return null;
 }
 
+// بيدوّر على العمل في الموقع: أول حاجة اسم مطابق بالظبط (عشان "Hunter x Hunter" ميطلعش نسخة 2011)، وبعدين مطابقة تقريبية
 async function findOnSite(names) {
+  const keys = (names || []).map(normTitle).filter(Boolean);
+  let loose = null;
   for (const name of (names || [])) {
     try {
       const r = await computeNormalizedJson('/api/search?q=' + encodeURIComponent(name));
-      const hit = matchItem(JSON.parse(r.body).items, names);
-      if (hit && hit.id) return { id: String(hit.id), title: hit.title, poster: hit.poster || '', kind: hit.kind || '' };
+      const items = JSON.parse(r.body).items || [];
+      const exact = items.find(it => it && it.id && keys.includes(normTitle(it.title)));
+      if (exact) return { id: String(exact.id), title: exact.title, poster: exact.poster || '', kind: exact.kind || '' };
+      if (!loose) { const h = matchItem(items, names); if (h && h.id) loose = { id: String(h.id), title: h.title, poster: h.poster || '', kind: h.kind || '' }; }
     } catch {}
   }
-  return null;
+  return loose;
 }
 
 const REL_AR = { PREQUEL: 'السابق', SEQUEL: 'التالي', SUMMARY: 'ملخص', SIDE_STORY: 'قصة جانبية', SPIN_OFF: 'سبين أوف', ALTERNATIVE: 'نسخة بديلة', COMPILATION: 'تجميع', PARENT: 'الأصل' };
@@ -405,7 +410,7 @@ function relLabel(it, direct, curStart) {
   return dStamp(it.start) < dStamp(curStart) ? 'سابق' : 'لاحق';
 }
 
-async function seasonsOf(title) {
+async function seasonsOf(title, excludeId) {
   const key = normTitle(title);
   const empty = { prev: null, next: null, extras: [], related: [], current: -1 };
   if (!key) return empty;
@@ -431,6 +436,8 @@ async function seasonsOf(title) {
         const sorted = sortRelated(items);
         // نجيب كل عمل من الموقع (لو مش موجود على الموقع بنتخطاه)
         const found = await Promise.all(sorted.map(async it => it.id === m.id ? { self: true } : await findOnSite(it.names)));
+        // أي نتيجة طلعت هي نفس الأنمي اللي المستخدم فاتحه نتجاهلها (مش بتبقى سابق/تالي لنفسه)
+        found.forEach((f, i) => { if (f && !f.self && excludeId && String(f.id) === String(excludeId)) found[i] = null; });
         const related = [];
         let current = -1;
         sorted.forEach((it, i) => {
@@ -514,7 +521,7 @@ async function computeNormalizedJson(reqUrl) {
 
   if (p === '/api/seasons') {
     const t = (u.searchParams.get('title') || '').trim();
-    return { status: 200, body: JSON.stringify(await seasonsOf(t)) };
+    return { status: 200, body: JSON.stringify(await seasonsOf(t, (u.searchParams.get('id') || '').trim())) };
   }
 
   if (p === '/api/next-air') {
