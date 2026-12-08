@@ -371,7 +371,7 @@ const PER=50;
 
 let detailTok=0,nxTimer=null;
 function showSeasons(title,my){
- fetch('/api/seasons?title='+encodeURIComponent(title)).then(function(r){return r.ok?r.json():null}).then(function(j){
+ fetch('/api/seasons?title='+encodeURIComponent(title)+'&id='+encodeURIComponent(S.id||'')).then(function(r){return r.ok?r.json():null}).then(function(j){
   const box=$('seas');
   if(my!==detailTok||!box||!j)return;
   const list=[];
