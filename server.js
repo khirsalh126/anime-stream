@@ -13,6 +13,7 @@ const { wsAccept, attach } = require('./Codes/server/websocket');
 const { sendPage, serveStatic } = require('./Codes/server/page');
 const { downloadProxy } = require('./Codes/server/download');
 const { apiFetch } = require('./Codes/server/local-api');
+if (process.env.RENDER) require('./Codes/server/keepalive'); // يمنع النوم على Render
 
 const handle = (req, res) => {
   STATS.requests++;
