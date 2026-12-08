@@ -254,7 +254,8 @@ async function nextAiring(title) {
     if (m && n && n.airingAt) {
       // نتأكد إن الأنمي اللي رجع هو نفسه (الاسم متقارب) عشان ما نعرضش عداد أنمي تاني
       const names = [m.title && m.title.romaji, m.title && m.title.english].concat(m.synonyms || []).map(normTitle).filter(Boolean);
-      if (names.some(x => x === key || x.includes(key) || key.includes(x))) {
+      if (!names.some(x => x === key || x.includes(key) || key.includes(x))) data = Object.assign({}, empty, { dbg: { v: 3, noMatch: true, got: names.slice(0, 3) } });
+      else {
         data = { next: { episode: n.episode, airingAt: n.airingAt } };
       }
     }
@@ -495,10 +496,10 @@ async function seasonsOf(title) {
           const i = mIdx(x, 6);
           return i && low && i >= low && i <= high;
         }).sort((x, y) => mIdx(x, 6) - mIdx(y, 6)).slice(0, 6).map(x => Object.assign({}, x, { rel: label(x) }));
-        data = { prev, next, extras, related: clean, current };
+        data = { prev, next, extras, related: clean, current, dbg: { found: clean.length, nodes: all.length, edges: col.edges.length, v: 3 } };
       }
     }
-  } catch { ok = false; }
+  } catch (e) { ok = false; console.error('seasons error:', e && e.stack || e); data = Object.assign({}, empty, { error: String(e && e.message || e) }); }
   clearTimeout(timer);
   if (ok) {
     if (seasonsCache.size > 500) seasonsCache.clear();
