@@ -7,13 +7,14 @@ const { PORT } = require('./Codes/server/config');
 const { STATS } = require('./Codes/server/state');
 const { MANIFEST, SW, ICON192, ICON512 } = require('./Codes/server/pwa');
 const { authRoute } = require('./Codes/server/auth');
+const { dbReady } = require('./Codes/server/db');
 const { secApi, proxy, partyProxy } = require('./Codes/server/proxy');
 const { wsAccept, attach } = require('./Codes/server/websocket');
 const { sendPage, serveStatic } = require('./Codes/server/page');
 const { downloadProxy } = require('./Codes/server/download');
 const { apiFetch } = require('./Codes/server/local-api');
 
-const server = http.createServer((req, res) => {
+const handle = (req, res) => {
   STATS.requests++;
   const url = req.url || '/';
   const pth = url.split('?')[0];
@@ -51,7 +52,10 @@ const server = http.createServer((req, res) => {
   }
 
   sendPage(res);
-});
+};
+
+// نستنى تحميل قاعدة الحسابات قبل أول طلب (مهم بعد ما السيرفر يصحى من النوم)
+const server = http.createServer((req, res) => { dbReady.then(() => handle(req, res)); });
 
 server.on('upgrade', (req, socket) => {
   socket.on('error', () => {});

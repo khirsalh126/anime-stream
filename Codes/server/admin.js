@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const { ADMIN_SECRET, UPSTREAM, LOCAL_API } = require('./config');
 const { STATS, allClients, rooms } = require('./state');
-const { DB, DB_FILE } = require('./db');
+const { DB, DB_FILE, PERSISTENT } = require('./db');
 const { currentTime } = require('./room-utils');
 
 const secretFails = [];
@@ -106,7 +106,7 @@ function adminStats() {
       upstream: LOCAL_API ? 'built-in' : UPSTREAM,
       dataFile: DB_FILE,
       dataSize,
-      persistent: DB_FILE.startsWith('/data'),
+      persistent: PERSISTENT,
       sessions: [...require('./sessions').sessions.values()].filter(s => s.exp > now).length
     }
   };
