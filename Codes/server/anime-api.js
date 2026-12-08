@@ -303,7 +303,7 @@ async function findOnSite(names) {
     try {
       const r = await computeNormalizedJson('/api/search?q=' + encodeURIComponent(name));
       const hit = matchItem(JSON.parse(r.body).items, names);
-      if (hit && hit.id) return { id: String(hit.id), title: hit.title, poster: hit.poster || '' };
+      if (hit && hit.id) return { id: String(hit.id), title: hit.title, poster: hit.poster || '', kind: hit.kind || '' };
     } catch {}
   }
   return null;

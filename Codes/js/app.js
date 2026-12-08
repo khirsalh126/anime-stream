@@ -376,9 +376,11 @@ function showSeasons(title,my){
   if(my!==detailTok||!box||!j||(!j.prev&&!j.next))return;
   function btn(x,lbl,cls){
    if(!x)return '';
-   return '<a class="seab '+cls+'" href="#/anime/'+encodeURIComponent(x.id)+'">'+
+   return '<a class="seac '+cls+'" href="#/anime/'+encodeURIComponent(x.id)+'">'+
+    '<div class="sepw"><span class="sebd">'+lbl+'</span>'+
     (x.poster?'<img src="'+esc(x.poster)+'" alt="" loading="lazy" onerror="this.style.display=\'none\'">':'')+
-    '<span class="seal">'+lbl+'</span><b>'+esc(x.title)+'</b></a>';
+    '</div><div class="set">'+esc(x.title)+'</div>'+
+    (x.kind?'<div class="sek">'+esc(x.kind)+'</div>':'')+'</a>';
   }
   box.innerHTML=btn(j.prev,'السابق','prv')+btn(j.next,'التالي','nxs');
  }).catch(function(){});
