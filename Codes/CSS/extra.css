@@ -121,7 +121,12 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 .nxb span{font-size:12px;opacity:.75}
 
 /* الموسم السابق / التالي (كروت بنفس ستايل كروت الموقع) */
-.seas{display:flex;gap:16px;margin:20px 0 10px;flex-wrap:wrap}
+.seas{display:block;margin:20px 0 10px}
+.seah{font-size:15px;font-weight:700;margin:0 0 12px}
+.sear{display:flex;gap:14px;overflow-x:auto;padding:6px 2px 14px;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;direction:ltr}
+.sear .seac{flex:0 0 150px;width:150px;scroll-snap-align:center}
+.seac.cur{border-color:rgba(139,92,246,.9);box-shadow:0 0 0 2px rgba(139,92,246,.6),0 10px 30px rgba(0,0,0,.4);cursor:default}
+.seac.cur:hover{transform:none}
 .seas:empty{display:none}
 .seac{display:block;width:calc(50% - 8px);max-width:190px;text-decoration:none;color:var(--txt);border-radius:18px;overflow:hidden;background:var(--glass);border:1px solid var(--stroke);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 10px 30px rgba(0,0,0,.3);transition:transform .35s cubic-bezier(.2,.8,.2,1),box-shadow .35s,border-color .35s}
 .seac:hover{transform:translateY(-6px);border-color:rgba(139,92,246,.6);box-shadow:0 22px 50px rgba(0,0,0,.55),0 0 0 1px rgba(139,92,246,.4)}

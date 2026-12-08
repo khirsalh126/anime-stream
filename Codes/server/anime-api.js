@@ -268,24 +268,88 @@ async function nextAiring(title) {
   return data;
 }
 
-// ===== المواسم (السابق / التالي) من علاقات AniList =====
+// ===== الأعمال المرتبطة (المواسم / الأفلام / OVA / ONA) من علاقات AniList =====
 const seasonsCache = new Map();
 const TV_FORMATS = ['TV', 'TV_SHORT', 'ONA'];
+// أنواع العلاقات اللي بنعتبرها "نفس السلسلة"
+const REL_TYPES = ['PREQUEL', 'SEQUEL', 'PARENT', 'SIDE_STORY', 'SPIN_OFF', 'ALTERNATIVE', 'SUMMARY', 'COMPILATION'];
+// ترتيب الأنواع لما أكتر من عمل يبقوا في نفس التاريخ (المسلسل الأول، وبعده الفيلم، وبعده الـ OVA/ONA/الخاص)
+const FMT_ORDER = { TV: 0, TV_SHORT: 1, MOVIE: 2, OVA: 3, ONA: 4, SPECIAL: 5, MUSIC: 6 };
+const MAX_RELATED = 30;
 
-// يختار الموسم السابق (آخر prequel) والتالي (أول sequel) من علاقات الأنمي. بيفضّل المسلسلات على الأفلام والـ OVA
+const dStamp = d => { d = d || {}; return (d.year || 0) * 10000 + (d.month || 0) * 100 + (d.day || 0); };
+
+// يختار الموسم السابق (آخر prequel) والتالي (أول sequel) من علاقات الأنمي. (محفوظة للتوافق)
 function pickSeasonEdges(media) {
   const edges = (media && media.relations && media.relations.edges) || [];
-  const stamp = n => { const d = n.startDate || {}; return (d.year || 0) * 10000 + (d.month || 0) * 100 + (d.day || 0); };
   const pick = (type, latest) => {
     const list = edges.filter(e => e && e.relationType === type && e.node && e.node.type === 'ANIME');
     const pool = list.filter(e => TV_FORMATS.includes(e.node.format));
     const use = pool.length ? pool : list;
     if (!use.length) return null;
-    use.sort((a, b) => latest ? stamp(b.node) - stamp(a.node) : stamp(a.node) - stamp(b.node));
+    use.sort((a, b) => latest ? dStamp(b.node.startDate) - dStamp(a.node.startDate) : dStamp(a.node.startDate) - dStamp(b.node.startDate));
     const t = use[0].node.title || {};
     return [t.english, t.romaji].filter(Boolean);
   };
   return { prev: pick('PREQUEL', true), next: pick('SEQUEL', false) };
+}
+
+// ترتيب بتاريخ النزول. لو نفس السنة والشهر واليوم (أو العمل من غير شهر) بيتحط جنب بعض حسب النوع
+function sortRelated(list) {
+  return list.slice().sort((a, b) => {
+    const ya = a.start.year || 9999, yb = b.start.year || 9999;
+    if (ya !== yb) return ya - yb;
+    const ma = a.start.month || 0, mb = b.start.month || 0;
+    const da = a.start.day || 0, db = b.start.day || 0;
+    // لو الشهر معروف للاتنين نقارن بالتاريخ الكامل، وإلا نكتفي بالسنة ونجمعهم جنب بعض
+    if (ma && mb) {
+      if (ma !== mb) return ma - mb;
+      if (da && db && da !== db) return da - db;
+    }
+    const fa = FMT_ORDER[a.format] != null ? FMT_ORDER[a.format] : 9;
+    const fb = FMT_ORDER[b.format] != null ? FMT_ORDER[b.format] : 9;
+    if (fa !== fb) return fa - fb;
+    return (a.id || 0) - (b.id || 0);
+  });
+}
+
+async function anilistQuery(query, variables, signal) {
+  const r = await fetch('https://graphql.anilist.co', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': UA },
+    body: JSON.stringify({ query, variables }),
+    signal
+  });
+  const j = await r.json().catch(() => null);
+  return { ok: r.ok, data: j && j.data };
+}
+
+const REL_FIELDS = 'id type format title{romaji english} synonyms startDate{year month day} relations{edges{relationType node{id type format title{romaji english} startDate{year month day}}}}';
+
+// يمشي على شبكة العلاقات (BFS) لحد ما يجمع كل الأعمال المرتبطة
+async function collectRelated(rootMedia, signal) {
+  const seen = new Map();   // id -> node
+  const expanded = new Set();
+  const addEdges = m => {
+    for (const e of ((m.relations && m.relations.edges) || [])) {
+      if (!e || !e.node || e.node.type !== 'ANIME' || !REL_TYPES.includes(e.relationType)) continue;
+      if (!seen.has(e.node.id)) seen.set(e.node.id, e.node);
+    }
+  };
+  seen.set(rootMedia.id, rootMedia);
+  expanded.add(rootMedia.id);
+  addEdges(rootMedia);
+  // 4 جولات كحد أقصى، كل جولة بتجيب علاقات الأعمال الجديدة في طلب واحد
+  for (let round = 0; round < 4 && seen.size < MAX_RELATED; round++) {
+    const todo = [...seen.keys()].filter(id => !expanded.has(id)).slice(0, 12);
+    if (!todo.length) break;
+    const q = 'query{' + todo.map((id, i) => 'a' + i + ':Media(id:' + id + ',type:ANIME){' + REL_FIELDS + '}').join(' ') + '}';
+    const r = await anilistQuery(q, {}, signal);
+    todo.forEach(id => expanded.add(id));
+    if (!r.data) continue;
+    todo.forEach((id, i) => { const m = r.data['a' + i]; if (m) { seen.set(id, Object.assign(seen.get(id) || {}, m)); addEdges(m); } });
+  }
+  return [...seen.values()].slice(0, MAX_RELATED);
 }
 
 // أول نتيجة بحث اسمها مطابق (أو قريب جداً) لأحد الأسماء، وإلا null (أحسن من إننا نعرض أنمي غلط)
@@ -311,32 +375,50 @@ async function findOnSite(names) {
 
 async function seasonsOf(title) {
   const key = normTitle(title);
-  if (!key) return { prev: null, next: null };
+  const empty = { prev: null, next: null, related: [], current: -1 };
+  if (!key) return empty;
   const hit = seasonsCache.get(key);
   if (hit && hit.exp > Date.now()) return hit.data;
 
-  let data = { prev: null, next: null }, ok = false;
+  let data = empty, ok = false;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 8000);
+  const timer = setTimeout(() => ctrl.abort(), 15000);
   try {
-    const r = await fetch('https://graphql.anilist.co', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': UA },
-      body: JSON.stringify({
-        query: 'query($s:String){Media(search:$s,type:ANIME,sort:SEARCH_MATCH){title{romaji english} synonyms relations{edges{relationType node{type format title{romaji english} startDate{year month day}}}}}}',
-        variables: { s: String(title).slice(0, 200) }
-      }),
-      signal: ctrl.signal
-    });
-    const j = await r.json().catch(() => null);
-    ok = r.ok;
-    const m = j && j.data && j.data.Media;
+    const r0 = await anilistQuery('query($s:String){Media(search:$s,type:ANIME,sort:SEARCH_MATCH){' + REL_FIELDS + '}}', { s: String(title).slice(0, 200) }, ctrl.signal);
+    ok = true;
+    const m = r0.data && r0.data.Media;
     if (m) {
       const names = [m.title && m.title.romaji, m.title && m.title.english].concat(m.synonyms || []).map(normTitle).filter(Boolean);
       if (names.some(x => x === key || x.includes(key) || key.includes(x))) {
-        const e = pickSeasonEdges(m);
-        const [prev, next] = await Promise.all([findOnSite(e.prev), findOnSite(e.next)]);
-        data = { prev, next };
+        const all = await collectRelated(m, ctrl.signal);
+        const items = all.map(n => ({
+          id: n.id, format: n.format || '', start: n.startDate || {},
+          names: [n.title && n.title.english, n.title && n.title.romaji].filter(Boolean)
+        }));
+        const sorted = sortRelated(items);
+        // نجيب كل عمل من الموقع (لو مش موجود على الموقع بنتخطاه)
+        const found = await Promise.all(sorted.map(async it => it.id === m.id ? { self: true } : await findOnSite(it.names)));
+        const related = [];
+        let current = -1;
+        sorted.forEach((it, i) => {
+          const f = found[i];
+          if (!f) return;
+          const d = it.start || {};
+          const row = f.self ? { self: true, id: null, title: (m.title.english || m.title.romaji), poster: '', kind: it.format }
+            : { id: f.id, title: f.title, poster: f.poster, kind: f.kind || it.format };
+          row.format = it.format;
+          row.year = d.year || 0;
+          row.date = d.year ? [d.year, d.month ? String(d.month).padStart(2, '0') : '', d.day ? String(d.day).padStart(2, '0') : ''].filter(Boolean).join('-') : '';
+          if (f.self) current = related.length;
+          related.push(row);
+        });
+        // نتأكد إن الأعمال المكررة (نفس id على الموقع) تتعرض مرة واحدة
+        const uniq = new Set();
+        const clean = related.filter(x => { if (x.self) return true; if (uniq.has(x.id)) return false; uniq.add(x.id); return true; });
+        current = clean.findIndex(x => x.self);
+        const prev = current > 0 ? clean[current - 1] : null;
+        const next = current >= 0 && current < clean.length - 1 ? clean[current + 1] : null;
+        data = { prev, next, related: clean, current };
       }
     }
   } catch { ok = false; }
@@ -439,4 +521,4 @@ async function computeNormalizedJson(reqUrl) {
   return null;
 }
 
-module.exports = { pickSeasonEdges, matchItem, computeNormalizedJson, resolveTarget, upJson, pickPoster, resolveImgUrl };
+module.exports = { sortRelated, pickSeasonEdges, matchItem, computeNormalizedJson, resolveTarget, upJson, pickPoster, resolveImgUrl };
