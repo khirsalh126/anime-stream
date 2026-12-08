@@ -294,23 +294,38 @@ function pickSeasonEdges(media) {
   return { prev: pick('PREQUEL', true), next: pick('SEQUEL', false) };
 }
 
-// ترتيب بتاريخ النزول. لو نفس السنة والشهر واليوم (أو العمل من غير شهر) بيتحط جنب بعض حسب النوع
+// ترتيب بتاريخ النزول. جوه كل سنة: المسلسلات بالتاريخ، وأي فيلم/OVA/ONA/خاص في نفس السنة بيتجمعوا جنب بعض
+const isMain = f => f === 'TV' || f === 'TV_SHORT';
 function sortRelated(list) {
-  return list.slice().sort((a, b) => {
-    const ya = a.start.year || 9999, yb = b.start.year || 9999;
-    if (ya !== yb) return ya - yb;
+  const byDate = (a, b) => {
     const ma = a.start.month || 0, mb = b.start.month || 0;
+    if (ma !== mb) return ma - mb;
     const da = a.start.day || 0, db = b.start.day || 0;
-    // لو الشهر معروف للاتنين نقارن بالتاريخ الكامل، وإلا نكتفي بالسنة ونجمعهم جنب بعض
-    if (ma && mb) {
-      if (ma !== mb) return ma - mb;
-      if (da && db && da !== db) return da - db;
-    }
+    if (da !== db) return da - db;
     const fa = FMT_ORDER[a.format] != null ? FMT_ORDER[a.format] : 9;
     const fb = FMT_ORDER[b.format] != null ? FMT_ORDER[b.format] : 9;
     if (fa !== fb) return fa - fb;
     return (a.id || 0) - (b.id || 0);
-  });
+  };
+  const years = new Map();
+  for (const it of list) {
+    const y = it.start.year || 9999;
+    if (!years.has(y)) years.set(y, []);
+    years.get(y).push(it);
+  }
+  const out = [];
+  for (const y of [...years.keys()].sort((a, b) => a - b)) {
+    const g = years.get(y).sort(byDate);
+    const extras = g.filter(x => !isMain(x.format));
+    if (!extras.length || extras.length === g.length) { out.push(...g); continue; }
+    const first = g.findIndex(x => !isMain(x.format));
+    const mains = g.filter(x => isMain(x.format));
+    // نحط كتلة الإضافات مكان أول واحد فيهم، فتبقى ملزوقة في بعض
+    const before = g.slice(0, first).filter(x => isMain(x.format));
+    const after = mains.slice(before.length);
+    out.push(...before, ...extras, ...after);
+  }
+  return out;
 }
 
 async function anilistQuery(query, variables, signal) {
@@ -349,7 +364,11 @@ async function collectRelated(rootMedia, signal) {
     if (!r.data) continue;
     todo.forEach((id, i) => { const m = r.data['a' + i]; if (m) { seen.set(id, Object.assign(seen.get(id) || {}, m)); addEdges(m); } });
   }
-  return [...seen.values()].slice(0, MAX_RELATED);
+  const direct = {};
+  for (const e of ((rootMedia.relations && rootMedia.relations.edges) || [])) {
+    if (e && e.node && e.node.type === 'ANIME' && REL_TYPES.includes(e.relationType)) direct[e.node.id] = e.relationType;
+  }
+  return { nodes: [...seen.values()].slice(0, MAX_RELATED), direct };
 }
 
 // أول نتيجة بحث اسمها مطابق (أو قريب جداً) لأحد الأسماء، وإلا null (أحسن من إننا نعرض أنمي غلط)
@@ -373,6 +392,15 @@ async function findOnSite(names) {
   return null;
 }
 
+const REL_AR = { PREQUEL: 'السابق', SEQUEL: 'التالي', SUMMARY: 'ملخص', SIDE_STORY: 'قصة جانبية', SPIN_OFF: 'سبين أوف', ALTERNATIVE: 'نسخة بديلة', COMPILATION: 'تجميع', PARENT: 'الأصل' };
+const FMT_AR = { TV: 'مسلسل', TV_SHORT: 'مسلسل قصير', MOVIE: 'فيلم', OVA: 'OVA', ONA: 'ONA', SPECIAL: 'خاص', MUSIC: 'موسيقى' };
+// الشارة: لو العمل مرتبط مباشرة بالأنمي الحالي ناخد نوع العلاقة، وإلا نحدد بالتاريخ أو بنوع العمل
+function relLabel(it, direct, curStart) {
+  if (direct && REL_AR[direct]) return REL_AR[direct];
+  if (!isMain(it.format)) return FMT_AR[it.format] || '';
+  return dStamp(it.start) < dStamp(curStart) ? 'سابق' : 'لاحق';
+}
+
 async function seasonsOf(title) {
   const key = normTitle(title);
   const empty = { prev: null, next: null, related: [], current: -1 };
@@ -390,7 +418,8 @@ async function seasonsOf(title) {
     if (m) {
       const names = [m.title && m.title.romaji, m.title && m.title.english].concat(m.synonyms || []).map(normTitle).filter(Boolean);
       if (names.some(x => x === key || x.includes(key) || key.includes(x))) {
-        const all = await collectRelated(m, ctrl.signal);
+        const col = await collectRelated(m, ctrl.signal);
+        const all = col.nodes;
         const items = all.map(n => ({
           id: n.id, format: n.format || '', start: n.startDate || {},
           names: [n.title && n.title.english, n.title && n.title.romaji].filter(Boolean)
@@ -407,6 +436,7 @@ async function seasonsOf(title) {
           const row = f.self ? { self: true, id: null, title: (m.title.english || m.title.romaji), poster: '', kind: it.format }
             : { id: f.id, title: f.title, poster: f.poster, kind: f.kind || it.format };
           row.format = it.format;
+          row.rel = relLabel(it, col.direct[it.id], m.startDate);
           row.year = d.year || 0;
           row.date = d.year ? [d.year, d.month ? String(d.month).padStart(2, '0') : '', d.day ? String(d.day).padStart(2, '0') : ''].filter(Boolean).join('-') : '';
           if (f.self) current = related.length;

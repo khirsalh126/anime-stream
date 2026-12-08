@@ -374,25 +374,18 @@ function showSeasons(title,my){
  fetch('/api/seasons?title='+encodeURIComponent(title)).then(function(r){return r.ok?r.json():null}).then(function(j){
   const box=$('seas');
   if(my!==detailTok||!box||!j)return;
-  const list=Array.isArray(j.related)?j.related:[];
-  if(list.length<2)return;
-  const cur=typeof j.current==='number'?j.current:-1;
+  const list=(Array.isArray(j.related)?j.related:[]).filter(function(x){return !x.self&&x.id});
+  if(!list.length)return;
   const KIND={TV:'مسلسل',TV_SHORT:'مسلسل قصير',MOVIE:'فيلم',OVA:'OVA',ONA:'ONA',SPECIAL:'خاص',MUSIC:'موسيقى'};
-  function card(x,i){
-   const me=x.self||i===cur;
-   const lbl=me?'الحالي':(i===cur-1?'السابق':(i===cur+1?'التالي':''));
-   const cls=me?'cur':(i===cur-1?'prv':(i===cur+1?'nxs':''));
-   const kind=KIND[x.format]||x.kind||'';
-   const meta=[kind,x.date||(x.year||'')].filter(Boolean).join(' • ');
-   const inner='<div class=\"sepw\">'+(lbl?'<span class=\"sebd\">'+lbl+'</span>':'')+
+  function card(x){
+   const cls=x.rel==='السابق'?'prv':(x.rel==='التالي'?'nxs':'');
+   const meta=[KIND[x.format]||x.kind||'',x.year||''].filter(Boolean).join(' • ');
+   return '<a class=\"seac '+cls+'\" href=\"#/anime/'+encodeURIComponent(x.id)+'\">'+
+    '<div class=\"sepw\">'+(x.rel?'<span class=\"sebd\">'+esc(x.rel)+'</span>':'')+
     (x.poster?'<img src=\"'+esc(x.poster)+'\" alt=\"\" loading=\"lazy\" onerror=\"this.style.display=\'none\'\">':'')+
-    '</div><div class=\"set\">'+esc(x.title)+'</div>'+(meta?'<div class=\"sek\">'+esc(meta)+'</div>':'');
-   return me?'<div class=\"seac '+cls+'\" id=\"seaCur\">'+inner+'</div>'
-    :'<a class=\"seac '+cls+'\" href=\"#/anime/'+encodeURIComponent(x.id)+'\">'+inner+'</a>';
+    '</div><div class=\"set\">'+esc(x.title)+'</div>'+(meta?'<div class=\"sek\">'+esc(meta)+'</div>':'')+'</a>';
   }
-  box.innerHTML='<div class=\"seah\">الأعمال المرتبطة (بترتيب تاريخ النزول)</div><div class=\"sear\">'+list.map(card).join('')+'</div>';
-  const c=$('seaCur');
-  if(c&&c.parentNode){const row=c.parentNode;row.scrollLeft=c.offsetLeft-row.clientWidth/2+c.clientWidth/2}
+  box.innerHTML='<div class=\"seah\">ذات صلة</div><div class=\"sear\">'+list.map(card).join('')+'</div>';
  }).catch(function(){});
 }
 function stopNx(){if(nxTimer){clearInterval(nxTimer);nxTimer=null}}
