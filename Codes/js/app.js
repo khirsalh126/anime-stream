@@ -370,6 +370,14 @@ const S={id:null,info:null,eps:[],cur:-1,links:[],q:0,range:0};
 const PER=50;
 
 let detailTok=0,nxTimer=null;
+function showSeasons(title,my){
+ fetch('/api/seasons?title='+encodeURIComponent(title)).then(function(r){return r.ok?r.json():null}).then(function(j){
+  const box=$('seas');
+  if(my!==detailTok||!box||!j||(!j.prev&&!j.next))return;
+  function btn(x,lbl,cls){return x?'<a class="btn seab '+cls+'" href="#/anime/'+encodeURIComponent(x.id)+'"><small>'+lbl+'</small><b>'+esc(x.title)+'</b></a>':''}
+  box.innerHTML=btn(j.prev,'الموسم السابق','prv')+btn(j.next,'الموسم التالي','nxs');
+ }).catch(function(){});
+}
 function stopNx(){if(nxTimer){clearInterval(nxTimer);nxTimer=null}}
 function showNext(title,my){
  fetch('/api/next-air?title='+encodeURIComponent(title)).then(function(r){return r.ok?r.json():null}).then(function(j){
@@ -429,7 +437,8 @@ async function detail(id){
   '<button class="btn ic'+(isFav?' on':'')+'" id="fav" title="المفضلة">'+IC.heart+'</button>'+
   '</div></div></section>'+
   '<div id="player"></div>'+
-  '<section class="epsbox glass" id="epsbox"></section>';
+  '<section class="epsbox glass" id="epsbox"></section>'+
+  '<div id="seas" class="seas"></div>';
 
  $('fav').onclick=function(){
   const i=FAV.findIndex(function(x){return String(x.id)===String(id)});
@@ -440,6 +449,7 @@ async function detail(id){
 
  renderEps();
  showNext(info.title,my);
+ showSeasons(info.title,my);
  const st=$('start');
  if(st)st.onclick=function(){
   const seen=SEEN[id]||[];

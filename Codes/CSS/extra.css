@@ -119,3 +119,12 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 .nxb{min-width:62px;padding:8px 10px;border-radius:14px;background:rgba(255,255,255,.08);border:1px solid var(--stroke);text-align:center}
 .nxb b{display:block;font-size:20px;line-height:1.2}
 .nxb span{font-size:12px;opacity:.75}
+
+/* الموسم السابق / التالي */
+.seas{display:flex;gap:12px;margin:18px 0 8px}
+.seas:empty{display:none}
+.seab{flex:1;display:flex;flex-direction:column;gap:4px;padding:12px 16px;border-radius:16px;text-decoration:none;color:inherit;background:rgba(255,255,255,.08);border:1px solid var(--stroke);min-width:0}
+.seab small{opacity:.7;font-size:12px}
+.seab b{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.seab.nxs{text-align:left;align-items:flex-start}
+.seab.prv{text-align:right;align-items:flex-end}

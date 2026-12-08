@@ -268,9 +268,94 @@ async function nextAiring(title) {
   return data;
 }
 
+// ===== المواسم (السابق / التالي) من علاقات AniList =====
+const seasonsCache = new Map();
+const TV_FORMATS = ['TV', 'TV_SHORT', 'ONA'];
+
+// يختار الموسم السابق (آخر prequel) والتالي (أول sequel) من علاقات الأنمي. بيفضّل المسلسلات على الأفلام والـ OVA
+function pickSeasonEdges(media) {
+  const edges = (media && media.relations && media.relations.edges) || [];
+  const stamp = n => { const d = n.startDate || {}; return (d.year || 0) * 10000 + (d.month || 0) * 100 + (d.day || 0); };
+  const pick = (type, latest) => {
+    const list = edges.filter(e => e && e.relationType === type && e.node && e.node.type === 'ANIME');
+    const pool = list.filter(e => TV_FORMATS.includes(e.node.format));
+    const use = pool.length ? pool : list;
+    if (!use.length) return null;
+    use.sort((a, b) => latest ? stamp(b.node) - stamp(a.node) : stamp(a.node) - stamp(b.node));
+    const t = use[0].node.title || {};
+    return [t.english, t.romaji].filter(Boolean);
+  };
+  return { prev: pick('PREQUEL', true), next: pick('SEQUEL', false) };
+}
+
+// أول نتيجة بحث اسمها مطابق (أو قريب جداً) لأحد الأسماء، وإلا null (أحسن من إننا نعرض أنمي غلط)
+function matchItem(items, names) {
+  const keys = (names || []).map(normTitle).filter(Boolean);
+  for (const it of (items || [])) {
+    const k = normTitle(it && it.title);
+    if (k && keys.some(x => x === k || x.includes(k) || k.includes(x))) return it;
+  }
+  return null;
+}
+
+async function findOnSite(names) {
+  for (const name of (names || [])) {
+    try {
+      const r = await computeNormalizedJson('/api/search?q=' + encodeURIComponent(name));
+      const hit = matchItem(JSON.parse(r.body).items, names);
+      if (hit && hit.id) return { id: String(hit.id), title: hit.title, poster: hit.poster || '' };
+    } catch {}
+  }
+  return null;
+}
+
+async function seasonsOf(title) {
+  const key = normTitle(title);
+  if (!key) return { prev: null, next: null };
+  const hit = seasonsCache.get(key);
+  if (hit && hit.exp > Date.now()) return hit.data;
+
+  let data = { prev: null, next: null }, ok = false;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const r = await fetch('https://graphql.anilist.co', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': UA },
+      body: JSON.stringify({
+        query: 'query($s:String){Media(search:$s,type:ANIME,sort:SEARCH_MATCH){title{romaji english} synonyms relations{edges{relationType node{type format title{romaji english} startDate{year month day}}}}}}',
+        variables: { s: String(title).slice(0, 200) }
+      }),
+      signal: ctrl.signal
+    });
+    const j = await r.json().catch(() => null);
+    ok = r.ok;
+    const m = j && j.data && j.data.Media;
+    if (m) {
+      const names = [m.title && m.title.romaji, m.title && m.title.english].concat(m.synonyms || []).map(normTitle).filter(Boolean);
+      if (names.some(x => x === key || x.includes(key) || key.includes(x))) {
+        const e = pickSeasonEdges(m);
+        const [prev, next] = await Promise.all([findOnSite(e.prev), findOnSite(e.next)]);
+        data = { prev, next };
+      }
+    }
+  } catch { ok = false; }
+  clearTimeout(timer);
+  if (ok) {
+    if (seasonsCache.size > 500) seasonsCache.clear();
+    seasonsCache.set(key, { data, exp: Date.now() + 6 * 3600000 });
+  }
+  return data;
+}
+
 async function computeNormalizedJson(reqUrl) {
   const u = new URL(reqUrl, 'http://localhost');
   const p = u.pathname;
+
+  if (p === '/api/seasons') {
+    const t = (u.searchParams.get('title') || '').trim();
+    return { status: 200, body: JSON.stringify(await seasonsOf(t)) };
+  }
 
   if (p === '/api/next-air') {
     const t = (u.searchParams.get('title') || '').trim();
@@ -354,4 +439,4 @@ async function computeNormalizedJson(reqUrl) {
   return null;
 }
 
-module.exports = { computeNormalizedJson, resolveTarget, upJson, pickPoster, resolveImgUrl };
+module.exports = { pickSeasonEdges, matchItem, computeNormalizedJson, resolveTarget, upJson, pickPoster, resolveImgUrl };
