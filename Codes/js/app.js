@@ -374,8 +374,13 @@ function showSeasons(title,my){
  fetch('/api/seasons?title='+encodeURIComponent(title)).then(function(r){return r.ok?r.json():null}).then(function(j){
   const box=$('seas');
   if(my!==detailTok||!box||!j||(!j.prev&&!j.next))return;
-  function btn(x,lbl,cls){return x?'<a class="btn seab '+cls+'" href="#/anime/'+encodeURIComponent(x.id)+'"><small>'+lbl+'</small><b>'+esc(x.title)+'</b></a>':''}
-  box.innerHTML=btn(j.prev,'الموسم السابق','prv')+btn(j.next,'الموسم التالي','nxs');
+  function btn(x,lbl,cls){
+   if(!x)return '';
+   return '<a class="seab '+cls+'" href="#/anime/'+encodeURIComponent(x.id)+'">'+
+    (x.poster?'<img src="'+esc(x.poster)+'" alt="" loading="lazy" onerror="this.style.display=\'none\'">':'')+
+    '<span class="seal">'+lbl+'</span><b>'+esc(x.title)+'</b></a>';
+  }
+  box.innerHTML=btn(j.prev,'السابق','prv')+btn(j.next,'التالي','nxs');
  }).catch(function(){});
 }
 function stopNx(){if(nxTimer){clearInterval(nxTimer);nxTimer=null}}
