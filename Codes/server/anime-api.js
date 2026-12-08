@@ -227,7 +227,11 @@ async function resolveTarget(reqUrl) {
 
 // ===== موعد الحلقة الجاية (من AniList) =====
 const nextAirCache = new Map();
-const normTitle = x => String(x || '').toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, '');
+// "Season 2" و "2nd Season" و "2" كلهم بيتحولوا لنفس الشكل
+const normTitle = x => String(x || '').toLowerCase()
+  .replace(/\b(\d+)(?:st|nd|rd|th)\s+season\b/g, '$1')
+  .replace(/\bseason\s*(\d+)\b/g, '$1')
+  .replace(/[^a-z0-9\u0600-\u06ff]+/g, '');
 
 async function nextAiring(title) {
   const key = normTitle(title);
@@ -254,7 +258,7 @@ async function nextAiring(title) {
     if (m && n && n.airingAt) {
       // نتأكد إن الأنمي اللي رجع هو نفسه (الاسم متقارب) عشان ما نعرضش عداد أنمي تاني
       const names = [m.title && m.title.romaji, m.title && m.title.english].concat(m.synonyms || []).map(normTitle).filter(Boolean);
-      if (!names.some(x => x === key || x.includes(key) || key.includes(x))) data = Object.assign({}, empty, { dbg: { v: 3, noMatch: true, got: names.slice(0, 3) } });
+      if (!names.some(x => x === key || x.includes(key) || key.includes(x))) data = { next: null };
       else {
         data = { next: { episode: n.episode, airingAt: n.airingAt } };
       }
@@ -421,8 +425,12 @@ async function seasonsOf(title, excludeId) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 15000);
   try {
-    const r0 = await anilistQuery('query($s:String){Media(search:$s,type:ANIME,sort:SEARCH_MATCH){' + REL_FIELDS + '}}', { s: String(title).slice(0, 200) }, ctrl.signal);
-    ok = true;
+    // نجيب أكتر من نتيجة ونختار المطابقة بالظبط (عشان موسم 2 ميتحسبش موسم 1)
+    const s0 = await anilistQuery('query($s:String){Page(perPage:10){media(search:$s,type:ANIME,sort:SEARCH_MATCH){id title{romaji english} synonyms}}}', { s: String(title).slice(0, 200) }, ctrl.signal);
+    const cands = (s0.data && s0.data.Page && s0.data.Page.media) || [];
+    const best = cands.find(c => [c.title.romaji, c.title.english].concat(c.synonyms || []).some(n => normTitle(n) === key)) || cands[0];
+    const r0 = best ? await anilistQuery('query($id:Int){Media(id:$id,type:ANIME){' + REL_FIELDS + '}}', { id: best.id }, ctrl.signal) : s0;
+    ok = s0.ok && r0.ok;
     const m = r0.data && r0.data.Media;
     if (m) {
       const names = [m.title && m.title.romaji, m.title && m.title.english].concat(m.synonyms || []).map(normTitle).filter(Boolean);
