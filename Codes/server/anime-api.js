@@ -339,16 +339,19 @@ async function anilistQuery(query, variables, signal) {
   return { ok: r.ok, data: j && j.data };
 }
 
-const REL_FIELDS = 'id type format title{romaji english} synonyms startDate{year month day} relations{edges{relationType node{id type format title{romaji english} startDate{year month day}}}}';
+const REL_FIELDS = 'id type format episodes title{romaji english} synonyms startDate{year month day} relations{edges{relationType node{id type format episodes title{romaji english} startDate{year month day}}}}';
 
 // يمشي على شبكة العلاقات (BFS) لحد ما يجمع كل الأعمال المرتبطة
 async function collectRelated(rootMedia, signal) {
   const seen = new Map();   // id -> node
+  const edgeList = [], edgeKeys = new Set();   // كل العلاقات: from -> to
   const expanded = new Set();
   const addEdges = m => {
     for (const e of ((m.relations && m.relations.edges) || [])) {
       if (!e || !e.node || e.node.type !== 'ANIME' || !REL_TYPES.includes(e.relationType)) continue;
       if (!seen.has(e.node.id)) seen.set(e.node.id, e.node);
+      const k = m.id + '>' + e.relationType + '>' + e.node.id;
+      if (!edgeKeys.has(k)) { edgeKeys.add(k); edgeList.push({ from: m.id, type: e.relationType, to: e.node.id }); }
     }
   };
   seen.set(rootMedia.id, rootMedia);
@@ -368,7 +371,7 @@ async function collectRelated(rootMedia, signal) {
   for (const e of ((rootMedia.relations && rootMedia.relations.edges) || [])) {
     if (e && e.node && e.node.type === 'ANIME' && REL_TYPES.includes(e.relationType)) direct[e.node.id] = e.relationType;
   }
-  return { nodes: [...seen.values()].slice(0, MAX_RELATED), direct };
+  return { nodes: [...seen.values()].slice(0, MAX_RELATED), direct, edges: edgeList };
 }
 
 // أول نتيجة بحث اسمها مطابق (أو قريب جداً) لأحد الأسماء، وإلا null (أحسن من إننا نعرض أنمي غلط)
@@ -421,7 +424,7 @@ async function seasonsOf(title) {
         const col = await collectRelated(m, ctrl.signal);
         const all = col.nodes;
         const items = all.map(n => ({
-          id: n.id, format: n.format || '', start: n.startDate || {},
+          id: n.id, format: n.format || '', eps: n.episodes || 0, start: n.startDate || {},
           names: [n.title && n.title.english, n.title && n.title.romaji].filter(Boolean)
         }));
         const sorted = sortRelated(items);
@@ -436,6 +439,8 @@ async function seasonsOf(title) {
           const row = f.self ? { self: true, id: null, title: (m.title.english || m.title.romaji), poster: '', kind: it.format }
             : { id: f.id, title: f.title, poster: f.poster, kind: f.kind || it.format };
           row.format = it.format;
+          row.aid = it.id;
+          row.eps = it.eps;
           row.rel = relLabel(it, col.direct[it.id], m.startDate);
           row.year = d.year || 0;
           row.month = d.month || 0;
@@ -447,16 +452,49 @@ async function seasonsOf(title) {
         const uniq = new Set();
         const clean = related.filter(x => { if (x.self) return true; if (uniq.has(x.id)) return false; uniq.add(x.id); return true; });
         current = clean.findIndex(x => x.self);
-        // السابق والتالي = أقرب مسلسل رئيسي (TV) قبل/بعد الأنمي الحالي
-        const mainOf = x => !x.self && isMain(x.format);
-        let prev = null, next = null;
-        if (current >= 0) {
-          for (let i = current - 1; i >= 0; i--) if (mainOf(clean[i])) { prev = clean[i]; break; }
-          for (let i = current + 1; i < clean.length; i++) if (mainOf(clean[i])) { next = clean[i]; break; }
-        }
-        // الخانة التالتة: ملخص / OVA / ONA / خاص بنفس تاريخ التالي (نفس السنة، ونفس الشهر لو معروف)
-        const isExtra = x => !x.self && !isMain(x.format) && (x.rel === 'ملخص' || ['OVA', 'ONA', 'SPECIAL'].includes(x.format));
-        const extras = next ? clean.filter(x => isExtra(x) && x.year && x.year === next.year && (!x.month || !next.month || x.month === next.month)) : [];
+        // ===== السابق والتالي: بنمشي على سلسلة PREQUEL / SEQUEL بس (مش السبين أوف ولا النسخ البديلة) =====
+        const byAid = new Map(clean.map(x => [x.aid, x]));
+        const relTypes = new Map();   // aid -> أنواع العلاقات اللي داخلة عليه
+        for (const e of col.edges) { if (!relTypes.has(e.to)) relTypes.set(e.to, new Set()); relTypes.get(e.to).add(e.type); }
+        const isSummary = x => { const t = relTypes.get(x.aid); return !!(t && (t.has('SUMMARY') || t.has('COMPILATION'))); };
+        // موسم حقيقي = TV، أو ONA/TV قصير بحلقات كتير (6+) ومش ملخص
+        const isSeason = x => x.format === 'TV' || (['TV_SHORT', 'ONA'].includes(x.format) && (x.eps || 0) >= 6 && !isSummary(x));
+        const stampOf = x => (x.year || 0) * 100 + (x.month || 0);
+        const walk = (type, latest) => {
+          let frontier = [m.id], fallback = [];
+          const seenIds = new Set([m.id]);
+          for (let depth = 0; depth < 4 && frontier.length; depth++) {
+            const ids = [];
+            for (const e of col.edges) if (e.type === type && frontier.includes(e.from) && !seenIds.has(e.to)) { seenIds.add(e.to); ids.push(e.to); }
+            const rows = ids.map(id => byAid.get(id)).filter(Boolean);
+            const pick = (rows.filter(r => isSeason(r)).length ? rows.filter(r => isSeason(r)) : []);
+            const order = arr => arr.sort((x, y) => latest ? stampOf(y) - stampOf(x) : stampOf(x) - stampOf(y));
+            if (pick.length) return order(pick)[0];
+            if (rows.length && !fallback.length) fallback = order(rows.slice());
+            frontier = ids;
+          }
+          return fallback[0] || null;
+        };
+        let prev = walk('PREQUEL', true);
+        let next = walk('SEQUEL', false);
+        // لو مفيش سلسلة PREQUEL/SEQUEL (زي نسخة 1999 و2011 اللي مربوطين كـ "نسخة بديلة"): أقرب موسم بالتاريخ قبل/بعد
+        const cur = clean.find(x => x.self);
+        const curStamp = dStamp(m.startDate);
+        const seasonsSorted = clean.filter(x => !x.self && isSeason(x) && x.year).sort((x, y) => stampOf(x) - stampOf(y));
+        const curKey = (m.startDate.year || 0) * 100 + (m.startDate.month || 0);
+        if (!prev) { const l = seasonsSorted.filter(x => stampOf(x) < curKey); prev = l.length ? l[l.length - 1] : null; }
+        if (!next) { const l = seasonsSorted.filter(x => stampOf(x) > curKey); next = l.length ? l[0] : null; }
+        // ===== الخانة التالتة: ملخص / OVA / ONA / خاص اللي نزلوا بعد الأنمي الحالي لحد تاريخ التالي (+ شهر) =====
+        const mIdx = (x, dm) => x.year ? x.year * 12 + (x.month || dm) : 0;
+        const label = x => isSummary(x) ? 'ملخص' : (FMT_AR[x.format] || x.format || '');
+        const low = (m.startDate.year || 0) * 12 + (m.startDate.month || 1);
+        const high = next && next.year ? mIdx(next, 12) + 1 : Infinity;
+        const extras = clean.filter(x => {
+          if (x.self || (next && x.aid === next.aid) || (prev && x.aid === prev.aid) || isSeason(x)) return false;
+          if (!(isSummary(x) || ['OVA', 'ONA', 'SPECIAL', 'TV_SHORT'].includes(x.format))) return false;
+          const i = mIdx(x, 6);
+          return i && low && i >= low && i <= high;
+        }).sort((x, y) => mIdx(x, 6) - mIdx(y, 6)).slice(0, 6).map(x => Object.assign({}, x, { rel: label(x) }));
         data = { prev, next, extras, related: clean, current };
       }
     }
