@@ -369,9 +369,25 @@ function episodeList(info){
 const S={id:null,info:null,eps:[],cur:-1,links:[],q:0,range:0};
 const PER=50;
 
-let detailTok=0;
+let detailTok=0,nxTimer=null;
+function stopNx(){if(nxTimer){clearInterval(nxTimer);nxTimer=null}}
+function showNext(title,my){
+ fetch('/api/next-air?title='+encodeURIComponent(title)).then(function(r){return r.ok?r.json():null}).then(function(j){
+  const box=$('nxt');
+  if(my!==detailTok||!box||!j||!j.next||!j.next.airingAt)return;
+  const at=j.next.airingAt*1000,ep=j.next.episode;
+  function draw(){
+   let d=Math.max(0,Math.floor((at-Date.now())/1000));
+   if(d<=0){stopNx();box.innerHTML='';return}
+   const u=[['يوم',Math.floor(d/86400)],['ساعة',Math.floor(d%86400/3600)],['دقيقة',Math.floor(d%3600/60)],['ثانية',d%60]];
+   box.innerHTML='<div class="nxh">الحلقة '+esc(ep)+' بعد (وقت تقريبي):</div><div class="nxg">'+u.map(function(x){return '<div class="nxb"><b>'+x[1]+'</b><span>'+x[0]+'</span></div>'}).join('')+'</div>';
+  }
+  stopNx();draw();nxTimer=setInterval(function(){if(!$('nxt')){stopNx();return}draw()},1000);
+ }).catch(function(){});
+}
 async function detail(id){
  const my=++detailTok;
+ stopNx();
  setNav('home');
  app.innerHTML='<div class="detail glass" style="min-height:360px"><div class="sk" style="width:240px"></div></div>';
  let info;
@@ -403,6 +419,7 @@ async function detail(id){
   (info.state?'<span class="stat">'+IC.tv+esc(info.state)+'</span>':'')+
   (info.episodeCount?'<span class="stat">'+IC.list+info.episodeCount+' حلقة</span>':'')+
   '</div>'+
+  '<div id="nxt" class="nxt"></div>'+
   '<div class="tags">'+(info.tags||[]).map(function(t){return '<span>'+esc(t)+'</span>'}).join('')+'</div>'+
   (studios?'<p class="mut" style="margin-top:12px;font-size:13.5px">الاستوديو: '+esc(studios)+'</p>':'')+
   '<p class="plot">'+esc(info.plot||info.plotEn||'')+'</p>'+
@@ -422,6 +439,7 @@ async function detail(id){
  };
 
  renderEps();
+ showNext(info.title,my);
  const st=$('start');
  if(st)st.onclick=function(){
   const seen=SEEN[id]||[];

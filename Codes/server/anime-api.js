@@ -225,9 +225,57 @@ async function resolveTarget(reqUrl) {
   return { url: UPSTREAM + path, path, external: false };
 }
 
+// ===== موعد الحلقة الجاية (من AniList) =====
+const nextAirCache = new Map();
+const normTitle = x => String(x || '').toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, '');
+
+async function nextAiring(title) {
+  const key = normTitle(title);
+  if (!key) return { next: null };
+  const hit = nextAirCache.get(key);
+  if (hit && hit.exp > Date.now()) return hit.data;
+
+  let data = { next: null };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const r = await fetch('https://graphql.anilist.co', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': UA },
+      body: JSON.stringify({
+        query: 'query($s:String){Media(search:$s,type:ANIME,status:RELEASING,sort:SEARCH_MATCH){title{romaji english} synonyms nextAiringEpisode{airingAt episode}}}',
+        variables: { s: String(title).slice(0, 200) }
+      }),
+      signal: ctrl.signal
+    });
+    const j = await r.json().catch(() => null);
+    const m = j && j.data && j.data.Media;
+    const n = m && m.nextAiringEpisode;
+    if (m && n && n.airingAt) {
+      // نتأكد إن الأنمي اللي رجع هو نفسه (الاسم متقارب) عشان ما نعرضش عداد أنمي تاني
+      const names = [m.title && m.title.romaji, m.title && m.title.english].concat(m.synonyms || []).map(normTitle).filter(Boolean);
+      if (names.some(x => x === key || x.includes(key) || key.includes(x))) {
+        data = { next: { episode: n.episode, airingAt: n.airingAt } };
+      }
+    }
+    // نخزّن النتيجة بس لو الرد سليم (حتى لو مفيش موعد)، وإلا نعيد المحاولة بعدين
+    if (r.ok) {
+      if (nextAirCache.size > 500) nextAirCache.clear();
+      nextAirCache.set(key, { data, exp: Date.now() + 30 * 60000 });
+    }
+  } catch {}
+  clearTimeout(timer);
+  return data;
+}
+
 async function computeNormalizedJson(reqUrl) {
   const u = new URL(reqUrl, 'http://localhost');
   const p = u.pathname;
+
+  if (p === '/api/next-air') {
+    const t = (u.searchParams.get('title') || '').trim();
+    return { status: 200, body: JSON.stringify(await nextAiring(t)) };
+  }
 
   if (p === '/api/search') {
     const q = (u.searchParams.get('q') || '').trim();
