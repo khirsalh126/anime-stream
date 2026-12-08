@@ -403,7 +403,7 @@ function relLabel(it, direct, curStart) {
 
 async function seasonsOf(title) {
   const key = normTitle(title);
-  const empty = { prev: null, next: null, related: [], current: -1 };
+  const empty = { prev: null, next: null, extras: [], related: [], current: -1 };
   if (!key) return empty;
   const hit = seasonsCache.get(key);
   if (hit && hit.exp > Date.now()) return hit.data;
@@ -438,6 +438,7 @@ async function seasonsOf(title) {
           row.format = it.format;
           row.rel = relLabel(it, col.direct[it.id], m.startDate);
           row.year = d.year || 0;
+          row.month = d.month || 0;
           row.date = d.year ? [d.year, d.month ? String(d.month).padStart(2, '0') : '', d.day ? String(d.day).padStart(2, '0') : ''].filter(Boolean).join('-') : '';
           if (f.self) current = related.length;
           related.push(row);
@@ -446,9 +447,17 @@ async function seasonsOf(title) {
         const uniq = new Set();
         const clean = related.filter(x => { if (x.self) return true; if (uniq.has(x.id)) return false; uniq.add(x.id); return true; });
         current = clean.findIndex(x => x.self);
-        const prev = current > 0 ? clean[current - 1] : null;
-        const next = current >= 0 && current < clean.length - 1 ? clean[current + 1] : null;
-        data = { prev, next, related: clean, current };
+        // السابق والتالي = أقرب مسلسل رئيسي (TV) قبل/بعد الأنمي الحالي
+        const mainOf = x => !x.self && isMain(x.format);
+        let prev = null, next = null;
+        if (current >= 0) {
+          for (let i = current - 1; i >= 0; i--) if (mainOf(clean[i])) { prev = clean[i]; break; }
+          for (let i = current + 1; i < clean.length; i++) if (mainOf(clean[i])) { next = clean[i]; break; }
+        }
+        // الخانة التالتة: ملخص / OVA / ONA / خاص بنفس تاريخ التالي (نفس السنة، ونفس الشهر لو معروف)
+        const isExtra = x => !x.self && !isMain(x.format) && (x.rel === 'ملخص' || ['OVA', 'ONA', 'SPECIAL'].includes(x.format));
+        const extras = next ? clean.filter(x => isExtra(x) && x.year && x.year === next.year && (!x.month || !next.month || x.month === next.month)) : [];
+        data = { prev, next, extras, related: clean, current };
       }
     }
   } catch { ok = false; }

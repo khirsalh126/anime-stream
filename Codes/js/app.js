@@ -374,7 +374,10 @@ function showSeasons(title,my){
  fetch('/api/seasons?title='+encodeURIComponent(title)).then(function(r){return r.ok?r.json():null}).then(function(j){
   const box=$('seas');
   if(my!==detailTok||!box||!j)return;
-  const list=(Array.isArray(j.related)?j.related:[]).filter(function(x){return !x.self&&x.id});
+  const list=[];
+  if(j.prev&&j.prev.id)list.push(Object.assign({},j.prev,{rel:'السابق'}));
+  if(j.next&&j.next.id)list.push(Object.assign({},j.next,{rel:'التالي'}));
+  (Array.isArray(j.extras)?j.extras:[]).forEach(function(x){if(x&&x.id&&!list.some(function(y){return y.id===x.id}))list.push(x)});
   if(!list.length)return;
   const KIND={TV:'مسلسل',TV_SHORT:'مسلسل قصير',MOVIE:'فيلم',OVA:'OVA',ONA:'ONA',SPECIAL:'خاص',MUSIC:'موسيقى'};
   function card(x){
@@ -385,7 +388,7 @@ function showSeasons(title,my){
     (x.poster?'<img src=\"'+esc(x.poster)+'\" alt=\"\" loading=\"lazy\" onerror=\"this.style.display=\'none\'\">':'')+
     '</div><div class=\"set\">'+esc(x.title)+'</div>'+(meta?'<div class=\"sek\">'+esc(meta)+'</div>':'')+'</a>';
   }
-  box.innerHTML='<div class=\"seah\">ذات صلة</div><div class=\"sear\">'+list.map(card).join('')+'</div>';
+  box.innerHTML='<div class=\"seah\">السابق والتالي</div><div class=\"sear\">'+list.map(card).join('')+'</div>';
  }).catch(function(){});
 }
 function stopNx(){if(nxTimer){clearInterval(nxTimer);nxTimer=null}}
