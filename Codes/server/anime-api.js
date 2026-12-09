@@ -334,12 +334,19 @@ function sortRelated(list) {
 }
 
 async function anilistQuery(query, variables, signal) {
-  const r = await fetch('https://graphql.anilist.co', {
+  const go = () => fetch('https://graphql.anilist.co', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': UA },
     body: JSON.stringify({ query, variables }),
     signal
   });
+  let r = await go();
+  // AniList بيحدّ الطلبات (429): نستنى شوية ونعيد المحاولة مرتين
+  for (let i = 0; i < 2 && r.status === 429; i++) {
+    const w = Math.min(Number(r.headers.get('retry-after')) || 2, 5);
+    await new Promise(res => setTimeout(res, w * 1000));
+    r = await go();
+  }
   const j = await r.json().catch(() => null);
   return { ok: r.ok, data: j && j.data };
 }
@@ -423,7 +430,7 @@ async function seasonsOf(title, excludeId) {
 
   let data = empty, ok = false;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
+  const timer = setTimeout(() => ctrl.abort(), 25000);
   try {
     // نجيب أكتر من نتيجة ونختار المطابقة بالظبط (عشان موسم 2 ميتحسبش موسم 1)
     const s0 = await anilistQuery('query($s:String){Page(perPage:10){media(search:$s,type:ANIME,sort:SEARCH_MATCH){id title{romaji english} synonyms}}}', { s: String(title).slice(0, 200) }, ctrl.signal);
@@ -443,7 +450,17 @@ async function seasonsOf(title, excludeId) {
         }));
         const sorted = sortRelated(items);
         // نجيب كل عمل من الموقع (لو مش موجود على الموقع بنتخطاه)
-        const found = await Promise.all(sorted.map(async it => it.id === m.id ? { self: true } : await findOnSite(it.names)));
+        // بنجيب بس الأعمال المهمة (المرتبطة مباشرة أو في سلسلة سابق/تالي) وبحد أقصى 14، وعلى دفعات صغيرة عشان نخفف الضغط
+        const chainIds = new Set();
+        for (const e of col.edges) if (e.type === 'PREQUEL' || e.type === 'SEQUEL') { chainIds.add(e.from); chainIds.add(e.to); }
+        let budget = 14;
+        const want = sorted.map(it => it.id === m.id || ((col.direct[it.id] || chainIds.has(it.id)) && budget-- > 0));
+        const pool = async (arr, n, fn) => {
+          const out = new Array(arr.length); let k = 0;
+          await Promise.all(Array.from({ length: Math.min(n, arr.length) }, async () => { while (k < arr.length) { const j = k++; out[j] = await fn(arr[j], j); } }));
+          return out;
+        };
+        const found = await pool(sorted, 4, async (it, i) => it.id === m.id ? { self: true } : (want[i] ? await findOnSite(it.names) : null));
         // أي نتيجة طلعت هي نفس الأنمي اللي المستخدم فاتحه نتجاهلها (مش بتبقى سابق/تالي لنفسه)
         found.forEach((f, i) => { if (f && !f.self && excludeId && String(f.id) === String(excludeId)) found[i] = null; });
         const related = [];
@@ -518,7 +535,8 @@ async function seasonsOf(title, excludeId) {
   clearTimeout(timer);
   if (ok) {
     if (seasonsCache.size > 500) seasonsCache.clear();
-    seasonsCache.set(key, { data, exp: Date.now() + 6 * 3600000 });
+    // النتيجة الفاضية نخزنها 5 دقايق بس (عشان لو كان فشل مؤقت يعيد المحاولة بسرعة)
+    seasonsCache.set(key, { data, exp: Date.now() + ((data.prev || data.next) ? 6 * 3600000 : 5 * 60000) });
   }
   return data;
 }
