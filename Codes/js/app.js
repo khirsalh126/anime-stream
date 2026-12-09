@@ -369,27 +369,134 @@ function episodeList(info){
 const S={id:null,info:null,eps:[],cur:-1,links:[],q:0,range:0};
 const PER=50;
 
+/* ===== السابق والتالي: بنجيبهم من المتصفح مباشرة (AniList + Algolia) من غير ما نحمّل السيرفر، والسيرفر احتياطي بس ===== */
+function nTitle(x){return String(x||'').toLowerCase().replace(/\b(\d+)(?:st|nd|rd|th)\s+season\b/g,'$1').replace(/\bseason\s*(\d+)\b/g,'$1').replace(/[^a-z0-9؀-ۿ]+/g,'')}
+function sameT(a,b){
+ const x=nTitle(a),y=nTitle(b);
+ if(!x||!y)return false;
+ if(x===y)return true;
+ return (x.indexOf(y)>=0||y.indexOf(x)>=0)&&x.replace(/\D/g,'')===y.replace(/\D/g,'');
+}
+function fetchT(url,opt,ms){
+ const c=new AbortController(),t=setTimeout(function(){c.abort()},ms);
+ opt.signal=c.signal;
+ return fetch(url,opt).finally(function(){clearTimeout(t)});
+}
+const AL_NODE='id type format episodes title{romaji english} startDate{year month day}';
+const AL_SEARCH='query($s:String){Page(perPage:6){media(search:$s,type:ANIME,sort:SEARCH_MATCH){id format episodes title{romaji english} synonyms startDate{year month day} relations{edges{relationType node{'+AL_NODE+'}}}}}}';
+const AL_HOP='query($id:Int){Media(id:$id,type:ANIME){id relations{edges{relationType node{'+AL_NODE+'}}}}}';
+function aniList(query,vars){
+ return fetchT('https://graphql.anilist.co',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({query:query,variables:vars})},10000)
+  .then(function(r){if(!r.ok)throw new Error('anilist '+r.status);return r.json()})
+  .then(function(j){if(!j||!j.data)throw new Error('anilist data');return j.data});
+}
+const SITE_MEM={};
+function siteFind(names){
+ names=names.filter(Boolean);
+ const ck=names.map(nTitle).join('|');
+ if(SITE_MEM[ck])return SITE_MEM[ck];
+ const H={'x-algolia-application-id':'TVNESH8OZY','x-algolia-api-key':'54098ae17637c217f486e6165c8a913c'};
+ const pk=function(h,ks){for(let i=0;i<ks.length;i++){const v=h[ks[i]];if(v!==undefined&&v!==null&&v!=='')return v}return ''};
+ return SITE_MEM[ck]=Promise.all(names.map(function(n){
+  return fetchT('https://tvnesh8ozy-dsn.algolia.net/1/indexes/series/query',{method:'POST',headers:H,body:JSON.stringify({query:n,hitsPerPage:5})},8000)
+   .then(function(r){return r.ok?r.json():{hits:[]}}).then(function(j){return j.hits||[]}).catch(function(){return []});
+ })).then(function(lists){
+  const hits=[].concat.apply([],lists).map(function(h){
+   let poster=pk(h,['poster_uri','poster','posterLarge','poster_url','image','cover_uri','cover']);
+   if(poster&&typeof poster==='object')poster=poster.medium||poster.large||'';
+   return {id:String(pk(h,['objectID','anime_id','animeId'])),title:String(pk(h,['name','title','name_en','anime_name'])),poster:String(poster||''),kind:String(pk(h,['type','kind'])||'')};
+  }).filter(function(h){return h.id&&h.title});
+  const keys=names.map(nTitle);
+  return hits.filter(function(h){return keys.indexOf(nTitle(h.title))>=0})[0]
+   ||hits.filter(function(h){return names.some(function(n){return sameT(n,h.title)})})[0]||null;
+ });
+}
+function nodeNames(n){return [n.title&&n.title.english,n.title&&n.title.romaji].filter(Boolean)}
+function stampOf(n){const d=n.startDate||{};return (d.year||0)*100+(d.month||0)}
+function monthIdx(n,dm){const d=n.startDate||{};return d.year?d.year*12+(d.month||dm):0}
+
+function seasonsDirect(title){
+ return aniList(AL_SEARCH,{s:String(title).slice(0,200)}).then(function(d){
+  const list=(d.Page&&d.Page.media)||[];
+  const m=list.filter(function(c){return [c.title.romaji,c.title.english].concat(c.synonyms||[]).some(function(n){return sameT(n,title)})})[0];
+  if(!m)return [];
+  const edges=((m.relations&&m.relations.edges)||[]).filter(function(e){return e&&e.node&&e.node.type==='ANIME'});
+  const sumIds={};
+  edges.forEach(function(e){if(e.relationType==='SUMMARY'||e.relationType==='COMPILATION')sumIds[e.node.id]=1});
+  const isSeason=function(n){return !sumIds[n.id]&&(n.format==='TV'||((n.format==='TV_SHORT'||n.format==='ONA')&&(n.episodes||0)>=6))};
+  const ofType=function(t){return edges.filter(function(e){return e.relationType===t}).map(function(e){return e.node})};
+  // لو السابق/التالي المباشر مش موسم (OVA مثلاً) نخطو خطوة واحدة كمان
+  function chain(t,latest){
+   const all=ofType(t),seasons=all.filter(isSeason).sort(function(a,b){return latest?stampOf(b)-stampOf(a):stampOf(a)-stampOf(b)});
+   if(seasons.length||!all.length)return Promise.resolve(seasons);
+   return aniList(AL_HOP,{id:all[0].id}).then(function(h){
+    const es=((h.Media&&h.Media.relations&&h.Media.relations.edges)||[]).filter(function(e){return e.relationType===t&&e.node&&e.node.type==='ANIME'&&isSeason(e.node)}).map(function(e){return e.node});
+    return es.sort(function(a,b){return latest?stampOf(b)-stampOf(a):stampOf(a)-stampOf(b)});
+   }).catch(function(){return []});
+  }
+  return Promise.all([chain('PREQUEL',true),chain('SEQUEL',false)]).then(function(r){
+   const prevC=r[0].slice(0,3),nextC=r[1].slice(0,3);
+   const used={};prevC.concat(nextC).forEach(function(n){used[n.id]=1});
+   const low=monthIdx(m,1),high=nextC[0]?monthIdx(nextC[0],12)+1:Infinity;
+   const FM={TV:'مسلسل',TV_SHORT:'مسلسل قصير',MOVIE:'فيلم',OVA:'OVA',ONA:'ONA',SPECIAL:'خاص',MUSIC:'موسيقى'};
+   const seenX={},extraC=edges.map(function(e){return e.node}).filter(function(n){
+    if(used[n.id]||seenX[n.id]||n.id===m.id||isSeason(n))return false;seenX[n.id]=1;
+    if(!(sumIds[n.id]||['OVA','ONA','SPECIAL','TV_SHORT'].indexOf(n.format)>=0))return false;
+    const i=monthIdx(n,6);return i&&i>=low&&i<=high;
+   }).sort(function(a,b){return monthIdx(a,6)-monthIdx(b,6)}).slice(0,4);
+   const first=function(nodes,rel){
+    return Promise.all(nodes.map(function(n){return siteFind(nodeNames(n))})).then(function(rs){
+     for(let i=0;i<rs.length;i++){if(rs[i]&&String(rs[i].id)!==String(S.id))return Object.assign({},rs[i],{rel:rel,format:nodes[i].format,year:(nodes[i].startDate||{}).year||''})}
+     return null;
+    });
+   };
+   return Promise.all([first(prevC,'السابق'),first(nextC,'التالي'),Promise.all(extraC.map(function(n){
+    return siteFind(nodeNames(n)).then(function(f){return f&&String(f.id)!==String(S.id)?Object.assign({},f,{rel:sumIds[n.id]?'ملخص':(FM[n.format]||n.format||''),format:n.format,year:(n.startDate||{}).year||''}):null});
+   }))]).then(function(x){
+    const out=[],ids={};
+    [x[0],x[1]].concat(x[2]).forEach(function(it){if(it&&!ids[it.id]){ids[it.id]=1;out.push(it)}});
+    return out;
+   });
+  });
+ });
+}
+
 let detailTok=0,nxTimer=null;
-function showSeasons(title,my){
+function drawSeasons(list,my){
+ const box=$('seas');
+ if(my!==detailTok||!box||!list||!list.length)return;
+ const KIND={TV:'مسلسل',TV_SHORT:'مسلسل قصير',MOVIE:'فيلم',OVA:'OVA',ONA:'ONA',SPECIAL:'خاص',MUSIC:'موسيقى'};
+ function card(x){
+  const cls=x.rel==='السابق'?'prv':(x.rel==='التالي'?'nxs':'');
+  const meta=[KIND[x.format]||x.kind||'',x.year||''].filter(Boolean).join(' • ');
+  return '<a class=\"seac '+cls+'\" href=\"#/anime/'+encodeURIComponent(x.id)+'\">'+
+   '<div class=\"sepw\">'+(x.rel?'<span class=\"sebd\">'+esc(x.rel)+'</span>':'')+
+   (x.poster?'<img src=\"'+esc(x.poster)+'\" alt=\"\" loading=\"lazy\" onerror=\"this.style.display=\'none\'\">':'')+
+   '</div><div class=\"set\">'+esc(x.title)+'</div>'+(meta?'<div class=\"sek\">'+esc(meta)+'</div>':'')+'</a>';
+ }
+ box.innerHTML='<div class=\"seah\">السابق والتالي</div><div class=\"sear\">'+list.map(card).join('')+'</div>';
+}
+// احتياطي: من السيرفر (لو AniList مش متاح من المتصفح)
+function seasonsServer(title,my){
  fetch('/api/seasons?title='+encodeURIComponent(title)+'&id='+encodeURIComponent(S.id||'')).then(function(r){return r.ok?r.json():null}).then(function(j){
-  const box=$('seas');
-  if(my!==detailTok||!box||!j)return;
+  if(!j)return;
   const list=[];
   if(j.prev&&j.prev.id)list.push(Object.assign({},j.prev,{rel:'السابق'}));
   if(j.next&&j.next.id)list.push(Object.assign({},j.next,{rel:'التالي'}));
   (Array.isArray(j.extras)?j.extras:[]).forEach(function(x){if(x&&x.id&&!list.some(function(y){return y.id===x.id}))list.push(x)});
-  if(!list.length)return;
-  const KIND={TV:'مسلسل',TV_SHORT:'مسلسل قصير',MOVIE:'فيلم',OVA:'OVA',ONA:'ONA',SPECIAL:'خاص',MUSIC:'موسيقى'};
-  function card(x){
-   const cls=x.rel==='السابق'?'prv':(x.rel==='التالي'?'nxs':'');
-   const meta=[KIND[x.format]||x.kind||'',x.year||''].filter(Boolean).join(' • ');
-   return '<a class=\"seac '+cls+'\" href=\"#/anime/'+encodeURIComponent(x.id)+'\">'+
-    '<div class=\"sepw\">'+(x.rel?'<span class=\"sebd\">'+esc(x.rel)+'</span>':'')+
-    (x.poster?'<img src=\"'+esc(x.poster)+'\" alt=\"\" loading=\"lazy\" onerror=\"this.style.display=\'none\'\">':'')+
-    '</div><div class=\"set\">'+esc(x.title)+'</div>'+(meta?'<div class=\"sek\">'+esc(meta)+'</div>':'')+'</a>';
-  }
-  box.innerHTML='<div class=\"seah\">السابق والتالي</div><div class=\"sear\">'+list.map(card).join('')+'</div>';
+  drawSeasons(list,my);
  }).catch(function(){});
+}
+function showSeasons(title,my){
+ const ck='seas3:'+nTitle(title);
+ try{
+  const c=JSON.parse(localStorage.getItem(ck)||'null');
+  if(c&&Date.now()-c.t<432e5&&c.d&&c.d.length){drawSeasons(c.d,my);return}
+ }catch(e){}
+ seasonsDirect(title).then(function(list){
+  try{if(list.length)localStorage.setItem(ck,JSON.stringify({t:Date.now(),d:list}))}catch(e){}
+  drawSeasons(list,my);
+ }).catch(function(){seasonsServer(title,my)});
 }
 function stopNx(){if(nxTimer){clearInterval(nxTimer);nxTimer=null}}
 function showNext(title,my){

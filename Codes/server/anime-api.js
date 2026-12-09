@@ -397,7 +397,17 @@ function matchItem(items, names) {
 }
 
 // بيدوّر على العمل في الموقع: أول حاجة اسم مطابق بالظبط (عشان "Hunter x Hunter" ميطلعش نسخة 2011)، وبعدين مطابقة تقريبية
+const siteCache = new Map();
 async function findOnSite(names) {
+  const ck = (names || []).map(normTitle).join('|');
+  const h = siteCache.get(ck);
+  if (h && h.exp > Date.now()) return h.v;
+  const v = await findOnSiteRaw(names);
+  if (siteCache.size > 800) siteCache.clear();
+  siteCache.set(ck, { v, exp: Date.now() + 12 * 3600000 });
+  return v;
+}
+async function findOnSiteRaw(names) {
   const keys = (names || []).map(normTitle).filter(Boolean);
   let loose = null;
   for (const name of (names || [])) {
@@ -421,7 +431,19 @@ function relLabel(it, direct, curStart) {
   return dStamp(it.start) < dStamp(curStart) ? 'سابق' : 'لاحق';
 }
 
-async function seasonsOf(title, excludeId) {
+// طلب واحد في المرة (والطلبات المتكررة لنفس العمل بتتشارك نفس النتيجة) عشان السيرفر ميتخنقش
+const seasonsInflight = new Map();
+let seasonsChain = Promise.resolve();
+function seasonsOf(title, excludeId) {
+  const k = normTitle(title) + '|' + excludeId;
+  if (seasonsInflight.has(k)) return seasonsInflight.get(k);
+  const run = seasonsChain.then(() => seasonsOfRaw(title, excludeId));
+  seasonsChain = run.catch(() => {});
+  seasonsInflight.set(k, run);
+  run.finally(() => seasonsInflight.delete(k)).catch(() => {});
+  return run;
+}
+async function seasonsOfRaw(title, excludeId) {
   const key = normTitle(title);
   const empty = { prev: null, next: null, extras: [], related: [], current: -1 };
   if (!key) return empty;
