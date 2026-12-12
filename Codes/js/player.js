@@ -44,9 +44,12 @@ const EP_ICONS={
  skip:'<svg viewBox="0 0 24 24"><path d="M4 3l6 5-6 5z"/><path d="M12 3l6 5-6 5z"/><text x="12" y="21.5" font-size="8" text-anchor="middle" fill="currentColor" stroke="none" font-weight="700">90</text></svg>',
  dl:'<svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M5 20h14"/></svg>'
 };
+// شخصية صغيرة بترقص وقت تحميل الفيديو (رسم أصلي بـ SVG، والحركة من player.css)
+const EP_DANCER='<svg viewBox="0 0 120 140" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><linearGradient id="edg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs><ellipse class="ed-sh" cx="60" cy="133" rx="26" ry="5" fill="rgba(0,0,0,.4)"/><text class="ed-n1" x="94" y="44" font-size="17" fill="#a5f3fc">♪</text><text class="ed-n2" x="12" y="52" font-size="15" fill="#f9a8d4">♫</text><g class="ed-body"><g class="ed-legL"><path d="M52 100v20" stroke="#ffe0cc" stroke-width="9" stroke-linecap="round"/><ellipse cx="52" cy="124" rx="8" ry="4.5" fill="#f472b6"/></g><g class="ed-legR"><path d="M68 100v20" stroke="#ffe0cc" stroke-width="9" stroke-linecap="round"/><ellipse cx="68" cy="124" rx="8" ry="4.5" fill="#f472b6"/></g><g class="ed-armL"><path d="M44 79L28 93" stroke="#ffe0cc" stroke-width="7" stroke-linecap="round"/><circle cx="27" cy="94" r="4.5" fill="#ffe0cc"/></g><g class="ed-armR"><path d="M76 79L92 93" stroke="#ffe0cc" stroke-width="7" stroke-linecap="round"/><circle cx="93" cy="94" r="4.5" fill="#ffe0cc"/></g><path d="M42 76Q60 70 78 76L87 108Q60 116 33 108Z" fill="url(#edg)"/><path d="M50 76Q60 82 70 76" stroke="#fff" stroke-opacity=".55" stroke-width="2.5" fill="none" stroke-linecap="round"/><g class="ed-head"><g class="ed-tailL"><ellipse cx="29" cy="62" rx="9" ry="17" fill="#a78bfa"/></g><g class="ed-tailR"><ellipse cx="91" cy="62" rx="9" ry="17" fill="#a78bfa"/></g><circle cx="60" cy="46" r="29" fill="#a78bfa"/><circle cx="60" cy="50" r="25" fill="#ffe8d9"/><path d="M34 46Q38 21 60 21Q82 21 86 46Q74 35 60 37Q46 35 34 46Z" fill="#a78bfa"/><ellipse cx="50" cy="52" rx="3.8" ry="5.2" fill="#1e1b4b"/><circle cx="51.4" cy="50" r="1.6" fill="#fff"/><ellipse cx="70" cy="52" rx="3.8" ry="5.2" fill="#1e1b4b"/><circle cx="71.4" cy="50" r="1.6" fill="#fff"/><circle cx="42" cy="60" r="4" fill="#fda4af" opacity=".75"/><circle cx="78" cy="60" r="4" fill="#fda4af" opacity=".75"/><path d="M55 60Q60 69 65 60Z" fill="#be123c"/><path d="M70 24l8-6 2 9z M70 24l-2 9 8-3z" fill="#f472b6"/><circle cx="72" cy="25" r="2.6" fill="#fbcfe8"/></g></g></svg>';
 function epPlayerHTML(){
  return '<div class="rplayer" id="eplayer">'+
   '<video id="av" playsinline autoplay preload="auto"></video>'+
+  '<div class="eload" id="eload">'+EP_DANCER+'<img alt="" src="/Codes/img/loader.gif" onload="this.parentNode.classList.add(\'hasimg\')" onerror="this.remove()">'+'<span>جاري التحميل...</span></div>'+
   '<div class="rbar">'+
    '<button type="button" id="eprev" title="الحلقة السابقة"></button>'+
    '<button type="button" id="eback" title="رجوع 10 ثوان"></button>'+
@@ -96,6 +99,17 @@ function bindEpPlayer(o){
  v.addEventListener('durationchange',paint);
  v.addEventListener('play',function(){fill('epp',IC.pause)});
  v.addEventListener('pause',function(){fill('epp',IC.play)});
+ // الشخصية الراقصة: بتظهر وقت التحميل/التعليق، ومع التقديم بتتأخر شوية عشان ما تومضش
+ const ldEl=$('eload');let ldT=null;
+ function showLoad(d){clearTimeout(ldT);ldT=setTimeout(function(){ldEl.classList.add('on')},d)}
+ function hideLoad(){clearTimeout(ldT);ldEl.classList.remove('on')}
+ v.addEventListener('loadstart',function(){showLoad(0)});
+ v.addEventListener('waiting',function(){showLoad(250)});
+ v.addEventListener('seeking',function(){showLoad(400)});
+ v.addEventListener('playing',hideLoad);
+ v.addEventListener('error',hideLoad);
+ v.addEventListener('canplay',function(){if(v.readyState>=3)hideLoad()});
+ v.addEventListener('seeked',function(){if(v.readyState>=3)hideLoad()});
  v.addEventListener('loadstart',function(){st.textContent='جاري تحميل الفيديو...'});
  v.addEventListener('waiting',function(){st.textContent='جاري التحميل...'});
  v.addEventListener('playing',function(){st.textContent=''});

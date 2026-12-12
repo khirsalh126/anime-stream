@@ -19,8 +19,8 @@ function sendPage(res) {
 
 // يسمح فقط بملفات الواجهة: /Codes/CSS/*.css و /Codes/js/*.js
 // (ملفات Codes/server لا تُرسل للمتصفح أبداً)
-const STATIC_RE = /^\/Codes\/(CSS\/[\w.-]+\.css|js\/[\w.-]+\.js)$/;
-const TYPES = { '.css': 'text/css; charset=utf-8', '.js': 'application/javascript; charset=utf-8' };
+const STATIC_RE = /^\/Codes\/(CSS\/[\w.-]+\.css|js\/[\w.-]+\.js|img\/[\w.-]+\.(?:gif|png|webp))$/;
+const TYPES = { '.css': 'text/css; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.gif': 'image/gif', '.png': 'image/png', '.webp': 'image/webp' };
 const cache = new Map();
 
 function serveStatic(res, pth) {

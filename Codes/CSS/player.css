@@ -111,3 +111,35 @@ html.pfs,html.pfs body{overflow:hidden}
 
 /* ===== خلفية شريط التحكم شفافة 100% ===== */
 #eplayer .rbar,#eplayer.fs .rbar{background:transparent!important;background-image:none!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+
+/* ===== الشخصية الراقصة وقت التحميل ===== */
+#eplayer .eload{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);display:none;flex-direction:column;align-items:center;gap:4px;pointer-events:none;z-index:5;color:#fff;font-size:13px;text-shadow:0 1px 6px #000}
+#eplayer .eload.on{display:flex}
+#eplayer .eload svg{width:112px;height:131px;filter:drop-shadow(0 6px 14px rgba(0,0,0,.55))}
+.ed-body{transform-origin:60px 125px;animation:ed-bob .6s ease-in-out infinite}
+.ed-sh{transform-origin:60px 133px;animation:ed-sh .6s ease-in-out infinite}
+.ed-head{transform-origin:60px 72px;animation:ed-tilt 1.2s ease-in-out infinite}
+.ed-tailL{transform-origin:34px 48px;animation:ed-tl .6s ease-in-out infinite}
+.ed-tailR{transform-origin:86px 48px;animation:ed-tr .6s ease-in-out infinite}
+.ed-armL{transform-origin:44px 79px;animation:ed-al .6s ease-in-out infinite}
+.ed-armR{transform-origin:76px 79px;animation:ed-ar .6s ease-in-out infinite}
+.ed-legL{transform-origin:52px 100px;animation:ed-ll 1.2s ease-in-out infinite}
+.ed-legR{transform-origin:68px 100px;animation:ed-lr 1.2s ease-in-out infinite}
+.ed-n1{animation:ed-note 1.8s ease-out infinite}
+.ed-n2{animation:ed-note 1.8s ease-out .9s infinite}
+@keyframes ed-bob{0%,100%{transform:translateY(0) scaleY(.97)}50%{transform:translateY(-7px) scaleY(1.02)}}
+@keyframes ed-sh{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(.8);opacity:.7}}
+@keyframes ed-tilt{0%,100%{transform:rotate(-7deg)}50%{transform:rotate(7deg)}}
+@keyframes ed-tl{0%,100%{transform:rotate(12deg)}50%{transform:rotate(-14deg)}}
+@keyframes ed-tr{0%,100%{transform:rotate(14deg)}50%{transform:rotate(-12deg)}}
+@keyframes ed-al{0%,100%{transform:rotate(-40deg)}50%{transform:rotate(55deg)}}
+@keyframes ed-ar{0%,100%{transform:rotate(55deg)}50%{transform:rotate(-40deg)}}
+@keyframes ed-ll{0%,100%{transform:rotate(-14deg)}50%{transform:rotate(14deg)}}
+@keyframes ed-lr{0%,100%{transform:rotate(14deg)}50%{transform:rotate(-14deg)}}
+@keyframes ed-note{0%{transform:translateY(8px);opacity:0}25%{opacity:1}100%{transform:translateY(-26px);opacity:0}}
+@media(prefers-reduced-motion:reduce){#eplayer .eload *{animation-duration:3s!important}}
+
+/* لو فيه صورة/GIF في Codes/img/loader.gif بتتعرض بدل الرسمة الافتراضية */
+#eplayer .eload img{display:none;max-width:140px;max-height:140px;filter:drop-shadow(0 6px 14px rgba(0,0,0,.55))}
+#eplayer .eload.hasimg img{display:block}
+#eplayer .eload.hasimg svg{display:none}
