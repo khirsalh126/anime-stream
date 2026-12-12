@@ -104,3 +104,7 @@
 #eplayer .rbar :is(#emute,#evol,#efit){display:none!important}
 #eplayer .rbar #efs{order:4}
 @media(max-width:800px){#eplayer .rbar #efs{order:3}}
+
+/* ملء الشاشة بالـ CSS (لما الموقع يكون متثبّت كتطبيق) */
+#eplayer.fs.pseudo{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;z-index:99999;border-radius:0;margin:0}
+html.pfs,html.pfs body{overflow:hidden}

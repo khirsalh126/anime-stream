@@ -111,7 +111,30 @@ function bindEpPlayer(o){
  $('efit').onclick=function(){pl.classList.toggle('cover')};
 
  const fsEl=function(){return document.fullscreenElement||document.webkitFullscreenElement};
+ // لما الموقع يكون متثبّت كتطبيق: ملء شاشة بالـ CSS بدل ملء شاشة المتصفح، فمبتظهرش رسالة «للخروج من وضع ملء الشاشة»
+ const isApp=function(){
+  return (window.matchMedia&&(matchMedia('(display-mode: standalone)').matches||matchMedia('(display-mode: fullscreen)').matches))||navigator.standalone===true;
+ };
+ function pseudo(on){
+  const was=!v.paused;
+  if(on){pl._ph=document.createComment('p');pl.parentNode.insertBefore(pl._ph,pl);document.body.appendChild(pl)}
+  else if(pl._ph&&pl._ph.parentNode){pl._ph.parentNode.insertBefore(pl,pl._ph);pl._ph.remove();pl._ph=null}
+  pl.classList.toggle('fs',on);pl.classList.toggle('pseudo',on);
+  document.documentElement.classList.toggle('pfs',on);
+  if(on){pl.classList.remove('idle');try{screen.orientation.lock('landscape').catch(function(){})}catch(e){}}
+  else{pl.classList.remove('cover','idle');try{screen.orientation.unlock()}catch(e){}}
+  if(was)v.play().catch(function(){});
+ }
+ pl._pseudo=pseudo;
+ if(!window.__epPseudoBound){
+  window.__epPseudoBound=true;
+  const out=function(){const p=$('eplayer');if(p&&p.classList.contains('pseudo')&&p._pseudo)p._pseudo(false)};
+  window.addEventListener('hashchange',out);
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')out()});
+ }
  $('efs').onclick=function(){
+  if(pl.classList.contains('pseudo')){pseudo(false);return}
+  if(!fsEl()&&isApp()){pseudo(true);return}
   if(fsEl()){(document.exitFullscreen||document.webkitExitFullscreen).call(document);return}
   const f=pl.requestFullscreen||pl.webkitRequestFullscreen;
   if(f){const p=f.call(pl);if(p&&p.catch)p.catch(function(){})}
