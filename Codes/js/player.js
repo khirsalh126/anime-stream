@@ -123,72 +123,32 @@ function bindEpPlayer(o){
  $('efit').onclick=function(){pl.classList.toggle('cover')};
 
  const fsEl=function(){return document.fullscreenElement||document.webkitFullscreenElement};
- // لما الموقع يكون متثبّت كتطبيق: ملء شاشة بالـ CSS بدل ملء شاشة المتصفح، فمبتظهرش رسالة «للخروج من وضع ملء الشاشة»
- const isApp=function(){
-  return (window.matchMedia&&(matchMedia('(display-mode: standalone)').matches||matchMedia('(display-mode: fullscreen)').matches))||navigator.standalone===true;
- };
- // تدوير للعرض فوراً: أول ما المستخدم يكبّر الشاشة نقفل الاتجاه أفقي، ولو المتصفح رفض (آيفون/تطبيق متثبّت) ندوّر الواجهة بالـ CSS
- const touch=function(){return !!(window.matchMedia&&matchMedia('(pointer:coarse)').matches)};
- function isPortrait(){
-  const de=document.documentElement;
-  const w=window.innerWidth||de.clientWidth,h=window.innerHeight||de.clientHeight;
-  return h>w;
- }
- function checkRot(){
-  const on=pl.classList.contains('fs');
-  pl.classList.toggle('rot',on&&isPortrait()&&!!pl._noLock&&touch());
-  // بنراقب الاتجاه طول ما التكبير شغال، عشان لو لفّيت التلفون الواجهة ترجع طبيعية فوراً
-  if(on&&!pl._poll)pl._poll=setInterval(function(){
-   if(!pl.classList.contains('fs')){clearInterval(pl._poll);pl._poll=null;return}
-   const rot=pl.classList.contains('rot'),por=isPortrait();
-   if(rot&&!por)pl.classList.remove('rot');
-   else if(!rot&&por&&pl._noLock&&touch())pl.classList.add('rot');
-  },300);
- }
- function toLandscape(){
-  pl._noLock=false;
-  let p=null;
-  try{if(screen.orientation&&screen.orientation.lock)p=screen.orientation.lock('landscape')}catch(e){}
-  if(p&&p.then)p.then(function(){pl._noLock=false;checkRot()},function(){pl._noLock=true;checkRot()});
-  else{pl._noLock=true;checkRot()}
-  // لو القفل «نجح» لكن الشاشة لسه طولية (بعض المتصفحات/الأجهزة) ندوّر بالـ CSS
-  clearTimeout(pl._lt);
-  pl._lt=setTimeout(function(){
-   if(pl.classList.contains('fs')&&window.innerHeight>window.innerWidth){pl._noLock=true;checkRot()}
-  },700);
- }
- function leaveLandscape(){
-  clearTimeout(pl._lt);clearInterval(pl._poll);pl._poll=null;pl._noLock=false;pl.classList.remove('rot');
-  try{screen.orientation.unlock()}catch(e){}
- }
- pl._toLand=toLandscape;pl._leaveLand=leaveLandscape;pl._checkRot=checkRot;
- function pseudo(on){
-  const was=!v.paused;
-  if(on){pl._ph=document.createComment('p');pl.parentNode.insertBefore(pl._ph,pl);document.body.appendChild(pl)}
-  else if(pl._ph&&pl._ph.parentNode){pl._ph.parentNode.insertBefore(pl,pl._ph);pl._ph.remove();pl._ph=null}
-  pl.classList.toggle('fs',on);pl.classList.toggle('pseudo',on);
-  document.documentElement.classList.toggle('pfs',on);
-  if(on){pl.classList.remove('idle');toLandscape()}
-  else{pl.classList.remove('cover','idle');leaveLandscape()}
-  if(was)v.play().catch(function(){});
- }
- pl._pseudo=pseudo;
- if(!window.__epPseudoBound){
-  window.__epPseudoBound=true;
-  const out=function(){const p=$('eplayer');if(p&&p.classList.contains('pseudo')&&p._pseudo)p._pseudo(false)};
-  window.addEventListener('hashchange',out);
-  document.addEventListener('keydown',function(e){if(e.key==='Escape')out()});
- }
+ // ملء شاشة حقيقي (زي يوتيوب): بيخفي شريط الحالة وأزرار النظام، ونقفل الاتجاه أفقي أول ما يبدأ
+ function lockLand(){try{const p=screen.orientation&&screen.orientation.lock&&screen.orientation.lock('landscape');if(p&&p.catch)p.catch(function(){})}catch(e){}}
+ function unlockLand(){try{screen.orientation.unlock()}catch(e){}}
  $('efs').onclick=function(){
-  if(pl.classList.contains('pseudo')){pseudo(false);return}
-  if(!fsEl()&&isApp()){pseudo(true);return}
   if(fsEl()){(document.exitFullscreen||document.webkitExitFullscreen).call(document);return}
   const f=pl.requestFullscreen||pl.webkitRequestFullscreen;
-  if(f){const p=f.call(pl);if(p&&p.then)p.then(function(){toLandscape()},function(){});else toLandscape()}
-  else if(v.webkitEnterFullscreen)v.webkitEnterFullscreen();
+  if(f){
+   const p=f.call(pl);
+   if(p&&p.then)p.then(lockLand,function(){});else lockLand();
+  }else if(v.webkitEnterFullscreen)v.webkitEnterFullscreen(); // آيفون: مشغل النظام
  };
- // الضغط على الفيديو: تشغيل/إيقاف، وفي ملء الشاشة: إظهار/إخفاء الشريط (زي مشغل الغرفة)
- // ضغطتين على اليمين: تقديم 10 ثواني، وعلى الشمال: رجوع 10 ثواني (وكل ضغطة بعدها بسرعة بتكمّل)
+
+ // إخفاء الشريط تلقائياً بعد 3 ثواني في ملء الشاشة، ويرجع مع أي لمسة
+ let hideT=null;
+ function arm(){
+  clearTimeout(hideT);
+  if(!pl.classList.contains('fs'))return;
+  hideT=setTimeout(function(){if(!v.paused&&!scrubbing)pl.classList.add('idle')},3000);
+ }
+ function poke(){if(pl.classList.contains('fs')){pl.classList.remove('idle');arm()}}
+ pl.addEventListener('pointermove',poke);
+ pl.addEventListener('keydown',poke);
+ v.addEventListener('play',arm);
+ v.addEventListener('pause',function(){pl.classList.remove('idle')});
+
+ // ضغطتين على اليمين: +10 ثواني، وعلى الشمال: −10 (وكل ضغطة بعدها بسرعة بتكمّل)
  const hint=document.createElement('div');hint.className='dtap';$('ewrap').appendChild(hint);
  function showHint(side,txt){
   hint.textContent=txt;hint.className='dtap show '+(side>0?'r':'l');
@@ -197,7 +157,7 @@ function bindEpPlayer(o){
  let lastT=0,lastSide=0,single=null;
  pl.addEventListener('click',function(e){
   if(e.target.closest&&(e.target.closest('.rbar')||e.target.closest('a,select,input')))return;
-  const r=pl.getBoundingClientRect(),rot=pl.classList.contains('rot'),side=(rot?(e.clientY-r.top)>r.height/2:(e.clientX-r.left)>r.width/2)?1:-1,now=Date.now();
+  const r=pl.getBoundingClientRect(),side=(e.clientX-r.left)>r.width/2?1:-1,now=Date.now();
   if(now-lastT<320&&side===lastSide){
    clearTimeout(single);
    const mx=Number.isFinite(v.duration)?v.duration:Infinity;
@@ -210,27 +170,37 @@ function bindEpPlayer(o){
   clearTimeout(single);
   const onVideo=e.target===v;
   single=setTimeout(function(){
-   if(pl.classList.contains('fs'))pl.classList.toggle('idle');
+   if(pl.classList.contains('fs')){pl.classList.toggle('idle');if(!pl.classList.contains('idle'))arm()}
    else if(onVideo)v.paused?v.play().catch(function(){}):v.pause();
   },300);
  });
 
+ // اختصارات الكيبورد (للكمبيوتر)
+ if(!window.__epKeys){
+  window.__epKeys=true;
+  document.addEventListener('keydown',function(e){
+   const p=$('eplayer'),vv=$('av');
+   if(!p||!vv||/INPUT|SELECT|TEXTAREA/.test((e.target.tagName||'')))return;
+   if(e.key===' '||e.key==='k'){e.preventDefault();vv.paused?vv.play().catch(function(){}):vv.pause()}
+   else if(e.key==='ArrowRight'){vv.currentTime+=10}
+   else if(e.key==='ArrowLeft'){vv.currentTime=Math.max(0,vv.currentTime-10)}
+   else if(e.key==='f'||e.key==='F'){const b=$('efs');if(b)b.click()}
+  });
+ }
+
  if(!window.__epFsBound){
   window.__epFsBound=true;
   const onFs=function(){
-   const p=$('eplayer');if(!p||!p._toLand||p.classList.contains('pseudo'))return;
+   const p=$('eplayer');if(!p)return;
    const on=fsEl()===p;
    p.classList.toggle('fs',on);
-   if(on){p.classList.remove('idle');p._toLand()}
-   else{p.classList.remove('cover','idle');p._leaveLand()}
+   p.classList.remove('idle');
+   if(on){lockLand();if(p._arm)p._arm()}
+   else{p.classList.remove('cover');unlockLand()}
   };
-  const rs=function(){const p=$('eplayer');if(p&&p._checkRot)setTimeout(p._checkRot,120)};
-  window.addEventListener('resize',rs);
-  window.addEventListener('orientationchange',rs);
-  try{screen.orientation.addEventListener('change',rs)}catch(e){}
-  try{window.visualViewport.addEventListener('resize',rs)}catch(e){}
   document.addEventListener('fullscreenchange',onFs);
   document.addEventListener('webkitfullscreenchange',onFs);
  }
+ pl._arm=arm;
  paint();
 }

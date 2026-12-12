@@ -105,9 +105,6 @@
 #eplayer .rbar #efs{order:4}
 @media(max-width:800px){#eplayer .rbar #efs{order:3}}
 
-/* ملء الشاشة بالـ CSS (لما الموقع يكون متثبّت كتطبيق) */
-#eplayer.fs.pseudo{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;z-index:99999;border-radius:0;margin:0}
-html.pfs,html.pfs body{overflow:hidden}
 
 /* ===== خلفية شريط التحكم شفافة 100% ===== */
 #eplayer .rbar,#eplayer.fs .rbar{background:transparent!important;background-image:none!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
@@ -120,7 +117,6 @@ html.pfs,html.pfs body{overflow:hidden}
 /* ===== غلاف داخلي: عادي ما بيأثرش على الشكل، وفي ملء الشاشة بيتدوّر للعرض لو المتصفح مارضيش يقفل الاتجاه ===== */
 #ewrap{display:contents}
 #eplayer.fs #ewrap{display:block;position:absolute;inset:0;width:100%;height:100%;background:#000;overflow:hidden}
-#eplayer.fs.rot #ewrap{inset:auto;top:0;left:0;width:100vh;height:100vw;width:100dvh;height:100dvw;transform-origin:0 0;transform:translateX(100vw) rotate(90deg);transform:translateX(100dvw) rotate(90deg)}
 #eplayer.fs #av{position:absolute;inset:0;width:100%;height:100%;max-height:none;aspect-ratio:auto;object-fit:contain;background:#000}
 #eplayer.fs.cover #av{object-fit:cover}
 

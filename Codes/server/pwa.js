@@ -8,7 +8,6 @@ const MANIFEST = JSON.stringify({
   start_url: '/',
   scope: '/',
   display: 'standalone',
-  display_override: ['fullscreen', 'standalone'],
   orientation: 'any',
   dir: 'rtl',
   lang: 'ar',
