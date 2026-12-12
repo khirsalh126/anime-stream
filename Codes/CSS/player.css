@@ -132,3 +132,7 @@
 /* ملء شاشة بالـ CSS داخل التطبيق المثبّت */
 #eplayer.fs.pseudo{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;z-index:99999;border-radius:0;margin:0}
 html.pfs,html.pfs body{overflow:hidden}
+
+/* ===== خارج ملء الشاشة: السابق/تشغيل/التالي + زر التكبير بس. الباقي بيظهر جوه ملء الشاشة ===== */
+#eplayer:not(.fs) .rbar :is(#eback,#efwd,#eskip,#edl){display:none!important}
+#eplayer:not(.fs) .rbar{justify-content:center}
