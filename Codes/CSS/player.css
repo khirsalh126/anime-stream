@@ -128,3 +128,7 @@
 #eplayer .rbar #eskip{background:#4d3a0a!important;color:#fde68a}
 #eplayer .rbar #edl{background:#0e4a37!important;color:#a7f3d0}
 #eplayer .rbar button:disabled{opacity:.45}
+
+/* ملء شاشة بالـ CSS داخل التطبيق المثبّت */
+#eplayer.fs.pseudo{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;z-index:99999;border-radius:0;margin:0}
+html.pfs,html.pfs body{overflow:hidden}

@@ -126,8 +126,31 @@ function bindEpPlayer(o){
  // ملء شاشة حقيقي (زي يوتيوب): بيخفي شريط الحالة وأزرار النظام، ونقفل الاتجاه أفقي أول ما يبدأ
  function lockLand(){try{const p=screen.orientation&&screen.orientation.lock&&screen.orientation.lock('landscape');if(p&&p.catch)p.catch(function(){})}catch(e){}}
  function unlockLand(){try{screen.orientation.unlock()}catch(e){}}
+ // لما الموقع يكون متثبّت كتطبيق: ملء شاشة بالـ CSS (التطبيق أصلاً بلا شريط حالة)، فمبتظهرش رسالة كروم
+ const isApp=function(){
+  return (window.matchMedia&&(matchMedia('(display-mode: fullscreen)').matches||matchMedia('(display-mode: standalone)').matches))||navigator.standalone===true;
+ };
+ function pseudo(on){
+  const was=!v.paused;
+  if(on){pl._ph=document.createComment('p');pl.parentNode.insertBefore(pl._ph,pl);document.body.appendChild(pl)}
+  else if(pl._ph&&pl._ph.parentNode){pl._ph.parentNode.insertBefore(pl,pl._ph);pl._ph.remove();pl._ph=null}
+  pl.classList.toggle('fs',on);pl.classList.toggle('pseudo',on);
+  document.documentElement.classList.toggle('pfs',on);
+  pl.classList.remove('idle');
+  if(on){lockLand();if(pl._arm)pl._arm()}else{pl.classList.remove('cover');unlockLand()}
+  if(was)v.play().catch(function(){});
+ }
+ pl._pseudo=pseudo;
+ if(!window.__epPseudoBound){
+  window.__epPseudoBound=true;
+  const out=function(){const q=$('eplayer');if(q&&q.classList.contains('pseudo')&&q._pseudo)q._pseudo(false)};
+  window.addEventListener('hashchange',out);
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')out()});
+ }
  $('efs').onclick=function(){
+  if(pl.classList.contains('pseudo')){pseudo(false);return}
   if(fsEl()){(document.exitFullscreen||document.webkitExitFullscreen).call(document);return}
+  if(isApp()){pseudo(true);return}
   const f=pl.requestFullscreen||pl.webkitRequestFullscreen;
   if(f){
    const p=f.call(pl);
@@ -191,7 +214,7 @@ function bindEpPlayer(o){
  if(!window.__epFsBound){
   window.__epFsBound=true;
   const onFs=function(){
-   const p=$('eplayer');if(!p)return;
+   const p=$('eplayer');if(!p||p.classList.contains('pseudo'))return;
    const on=fsEl()===p;
    p.classList.toggle('fs',on);
    p.classList.remove('idle');
