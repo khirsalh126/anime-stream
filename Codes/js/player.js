@@ -40,7 +40,8 @@ function startDownload(href){
 const EP_ICONS={
  prevEp:'<svg viewBox="0 0 24 24"><path d="M6 5v14"/><path d="M19 5v14L9 12z"/></svg>',
  nextEp:'<svg viewBox="0 0 24 24"><path d="M18 5v14"/><path d="M5 5v14l10-7z"/></svg>',
- fit:'<svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>'
+ fit:'<svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
+ skip:'<svg viewBox="0 0 24 24"><path d="M4 3l6 5-6 5z"/><path d="M12 3l6 5-6 5z"/><text x="12" y="21.5" font-size="8" text-anchor="middle" fill="currentColor" stroke="none" font-weight="700">90</text></svg>'
 };
 function epPlayerHTML(){
  return '<div class="rplayer" id="eplayer">'+
@@ -51,6 +52,7 @@ function epPlayerHTML(){
    '<button type="button" id="epp"></button>'+
    '<button type="button" id="efwd" title="تقديم 10 ثوان"></button>'+
    '<button type="button" id="enext" title="الحلقة التالية"></button>'+
+   '<button type="button" id="eskip" title="تخطي البداية (تقديم 90 ثانية)"></button>'+
    '<input id="eseek" type="range" min="0" max="0" step=".1" value="0">'+
    '<span id="etm">0:00 / 0:00</span>'+
    '<button type="button" id="emute"></button>'+
@@ -63,12 +65,20 @@ function epPlayerHTML(){
 // ربط أزرار المشغل بالفيديو. o = {idx, n, step(d)}
 function bindEpPlayer(o){
  const v=$('av'),pl=$('eplayer'),seek=$('eseek'),st=$('estatus');
- fill('eprev',EP_ICONS.prevEp);fill('enext',EP_ICONS.nextEp);fill('efit',EP_ICONS.fit);
- fill('eback',IC.back10);fill('epp',IC.play);fill('efwd',IC.fwd10);fill('emute',IC.vol);fill('efs',IC.full);
+ pl._o=o;
  $('eprev').disabled=o.idx<=0;
  $('enext').disabled=o.idx>=o.n-1;
- $('eprev').onclick=function(){o.step(-1)};
- $('enext').onclick=function(){o.step(1)};
+ // لو نفس المشغل اتربط قبل كده (الانتقال بين الحلقات من غير ما نعيد بناءه) نحدّث الحالة بس، فيفضل ملء الشاشة شغال
+ if(pl._bound)return;
+ pl._bound=true;
+ fill('eprev',EP_ICONS.prevEp);fill('enext',EP_ICONS.nextEp);fill('efit',EP_ICONS.fit);fill('eskip',EP_ICONS.skip);
+ fill('eback',IC.back10);fill('epp',IC.play);fill('efwd',IC.fwd10);fill('emute',IC.vol);fill('efs',IC.full);
+ $('eprev').onclick=function(){pl._o.step(-1)};
+ $('enext').onclick=function(){pl._o.step(1)};
+ $('eskip').onclick=function(){
+  const mx=Number.isFinite(v.duration)?v.duration-1:Infinity;
+  v.currentTime=Math.min(mx,(v.currentTime||0)+90);
+ };
 
  let scrubbing=false;
  function paint(){
@@ -105,10 +115,31 @@ function bindEpPlayer(o){
   else if(v.webkitEnterFullscreen)v.webkitEnterFullscreen();
  };
  // الضغط على الفيديو: تشغيل/إيقاف، وفي ملء الشاشة: إظهار/إخفاء الشريط (زي مشغل الغرفة)
+ // ضغطتين على اليمين: تقديم 10 ثواني، وعلى الشمال: رجوع 10 ثواني (وكل ضغطة بعدها بسرعة بتكمّل)
+ const hint=document.createElement('div');hint.className='dtap';pl.appendChild(hint);
+ function showHint(side,txt){
+  hint.textContent=txt;hint.className='dtap show '+(side>0?'r':'l');
+  clearTimeout(hint._t);hint._t=setTimeout(function(){hint.className='dtap'},650);
+ }
+ let lastT=0,lastSide=0,single=null;
  pl.addEventListener('click',function(e){
-  if(e.target.closest&&e.target.closest('.rbar'))return;
-  if(pl.classList.contains('fs'))pl.classList.toggle('idle');
-  else if(e.target===v)v.paused?v.play().catch(function(){}):v.pause();
+  if(e.target.closest&&(e.target.closest('.rbar')||e.target.closest('a,select,input')))return;
+  const r=pl.getBoundingClientRect(),side=(e.clientX-r.left)>r.width/2?1:-1,now=Date.now();
+  if(now-lastT<320&&side===lastSide){
+   clearTimeout(single);
+   const mx=Number.isFinite(v.duration)?v.duration:Infinity;
+   v.currentTime=Math.max(0,Math.min(mx,(v.currentTime||0)+side*10));
+   showHint(side,side>0?'+10':'−10');
+   lastT=now;
+   return;
+  }
+  lastT=now;lastSide=side;
+  clearTimeout(single);
+  const onVideo=e.target===v;
+  single=setTimeout(function(){
+   if(pl.classList.contains('fs'))pl.classList.toggle('idle');
+   else if(onVideo)v.paused?v.play().catch(function(){}):v.pause();
+  },300);
  });
 
  if(!window.__epFsBound){

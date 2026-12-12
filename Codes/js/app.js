@@ -383,10 +383,10 @@ function fetchT(url,opt,ms){
  return fetch(url,opt).finally(function(){clearTimeout(t)});
 }
 const AL_NODE='id type format episodes title{romaji english} startDate{year month day}';
-const AL_SEARCH='query($s:String){Page(perPage:6){media(search:$s,type:ANIME,sort:SEARCH_MATCH){id format episodes title{romaji english} synonyms startDate{year month day} relations{edges{relationType node{'+AL_NODE+'}}}}}}';
+const AL_SEARCH='query($s:String){Page(perPage:4){media(search:$s,type:ANIME,sort:SEARCH_MATCH){id format episodes title{romaji english} synonyms startDate{year month day} relations{edges{relationType node{'+AL_NODE+'}}}}}}';
 const AL_HOP='query($id:Int){Media(id:$id,type:ANIME){id relations{edges{relationType node{'+AL_NODE+'}}}}}';
 function aniList(query,vars){
- return fetchT('https://graphql.anilist.co',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({query:query,variables:vars})},10000)
+ return fetchT('https://graphql.anilist.co',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({query:query,variables:vars})},7000)
   .then(function(r){if(!r.ok)throw new Error('anilist '+r.status);return r.json()})
   .then(function(j){if(!j||!j.data)throw new Error('anilist data');return j.data});
 }
@@ -395,6 +395,10 @@ function siteFind(names){
  names=names.filter(Boolean);
  const ck=names.map(nTitle).join('|');
  if(SITE_MEM[ck])return SITE_MEM[ck];
+ try{
+  const c=JSON.parse(localStorage.getItem('sf1:'+ck)||'null');
+  if(c&&Date.now()-c.t<(c.v?6048e5:36e5))return SITE_MEM[ck]=Promise.resolve(c.v);
+ }catch(e){}
  const H={'x-algolia-application-id':'TVNESH8OZY','x-algolia-api-key':'54098ae17637c217f486e6165c8a913c'};
  const pk=function(h,ks){for(let i=0;i<ks.length;i++){const v=h[ks[i]];if(v!==undefined&&v!==null&&v!=='')return v}return ''};
  return SITE_MEM[ck]=Promise.all(names.map(function(n){
@@ -407,8 +411,10 @@ function siteFind(names){
    return {id:String(pk(h,['objectID','anime_id','animeId'])),title:String(pk(h,['name','title','name_en','anime_name'])),poster:String(poster||''),kind:String(pk(h,['type','kind'])||'')};
   }).filter(function(h){return h.id&&h.title});
   const keys=names.map(nTitle);
-  return hits.filter(function(h){return keys.indexOf(nTitle(h.title))>=0})[0]
+  const found=hits.filter(function(h){return keys.indexOf(nTitle(h.title))>=0})[0]
    ||hits.filter(function(h){return names.some(function(n){return sameT(n,h.title)})})[0]||null;
+  try{localStorage.setItem('sf1:'+ck,JSON.stringify({t:Date.now(),v:found}))}catch(e){}
+  return found;
  });
 }
 function nodeNames(n){return [n.title&&n.title.english,n.title&&n.title.romaji].filter(Boolean)}
@@ -464,7 +470,8 @@ function seasonsDirect(title){
 let detailTok=0,nxTimer=null;
 function drawSeasons(list,my){
  const box=$('seas');
- if(my!==detailTok||!box||!list||!list.length)return;
+ if(my!==detailTok||!box)return;
+ if(!list||!list.length){box.innerHTML='';return}
  const KIND={TV:'مسلسل',TV_SHORT:'مسلسل قصير',MOVIE:'فيلم',OVA:'OVA',ONA:'ONA',SPECIAL:'خاص',MUSIC:'موسيقى'};
  function card(x){
   const cls=x.rel==='السابق'?'prv':(x.rel==='التالي'?'nxs':'');
@@ -479,22 +486,25 @@ function drawSeasons(list,my){
 // احتياطي: من السيرفر (لو AniList مش متاح من المتصفح)
 function seasonsServer(title,my){
  fetch('/api/seasons?title='+encodeURIComponent(title)+'&id='+encodeURIComponent(S.id||'')).then(function(r){return r.ok?r.json():null}).then(function(j){
-  if(!j)return;
+  if(!j){drawSeasons([],my);return}
   const list=[];
   if(j.prev&&j.prev.id)list.push(Object.assign({},j.prev,{rel:'السابق'}));
   if(j.next&&j.next.id)list.push(Object.assign({},j.next,{rel:'التالي'}));
   (Array.isArray(j.extras)?j.extras:[]).forEach(function(x){if(x&&x.id&&!list.some(function(y){return y.id===x.id}))list.push(x)});
   drawSeasons(list,my);
- }).catch(function(){});
+ }).catch(function(){drawSeasons([],my)});
 }
 function showSeasons(title,my){
  const ck='seas3:'+nTitle(title);
  try{
   const c=JSON.parse(localStorage.getItem(ck)||'null');
-  if(c&&Date.now()-c.t<432e5&&c.d&&c.d.length){drawSeasons(c.d,my);return}
+  // نتيجة فيها أعمال: 7 أيام، ونتيجة فاضية: نص ساعة
+  if(c&&Date.now()-c.t<((c.d&&c.d.length)?6048e5:18e5)){drawSeasons(c.d||[],my);return}
  }catch(e){}
+ const box=$('seas');
+ if(box)box.innerHTML='<div class=\"seah\">السابق والتالي</div><div class=\"sear\"><div class=\"seac sk\" style=\"aspect-ratio:2/3.2\"></div><div class=\"seac sk\" style=\"aspect-ratio:2/3.2\"></div></div>';
  seasonsDirect(title).then(function(list){
-  try{if(list.length)localStorage.setItem(ck,JSON.stringify({t:Date.now(),d:list}))}catch(e){}
+  try{localStorage.setItem(ck,JSON.stringify({t:Date.now(),d:list}))}catch(e){}
   drawSeasons(list,my);
  }).catch(function(){seasonsServer(title,my)});
 }
@@ -677,6 +687,27 @@ async function pushToRoom(idx){
  }catch(e){toast('حدث خطأ: '+e.message)}
 }
 
+// روابط الحلقات: بتتخزن 10 دقايق، وبنجهّز روابط الحلقة الجاية مقدماً عشان الانتقال يبقى لحظي
+const LINKS_MEM={};
+function epLinks(idx){
+ const ep=S.eps[idx],k=S.id+'|'+ep.id;
+ if(!LINKS_MEM[k]){
+  LINKS_MEM[k]=api('/links?data='+encodeURIComponent(k)).then(function(r){
+   const l=(r.links||[]).slice().sort(function(a,b){return b.quality-a.quality});
+   if(!l.length)delete LINKS_MEM[k];
+   else setTimeout(function(){delete LINKS_MEM[k]},600000);
+   return l;
+  }).catch(function(e){delete LINKS_MEM[k];throw e});
+ }
+ return LINKS_MEM[k];
+}
+function getPos(k){return Number(ld('pos',{})[k])||0}
+function setPos(k,t){
+ const m=ld('pos',{});m[k]=Math.floor(t);
+ const ks=Object.keys(m);if(ks.length>200)delete m[ks[0]];
+ sv('pos',m);
+}
+
 async function playEp(idx){
  if(idx<0||idx>=S.eps.length)return;
  if(roomBrowse)return pushToRoom(idx);
@@ -684,15 +715,22 @@ async function playEp(idx){
  S.cur=idx;
  const ep=S.eps[idx];
  const box=$('player');
- box.innerHTML='<div class="aplayer glass"><p class="mut">جاري جلب الروابط...</p></div>';
+ // لو المشغل موجود بالفعل نكمّل فيه من غير ما نعيد بناءه (عشان ملء الشاشة ما يتقفلش)
+ const reuse=!!($('eplayer')&&$('av'));
+ const inFs=!!(document.fullscreenElement||document.webkitFullscreenElement);
+ if(reuse){$('estatus').textContent='جاري جلب الروابط...'}
+ else box.innerHTML='<div class="aplayer glass"><p class="mut">جاري جلب الروابط...</p></div>';
  renderEps();
- box.scrollIntoView({behavior:'smooth',block:'start'});
+ if(!inFs)box.scrollIntoView({behavior:'smooth',block:'start'});
 
  try{
-  const r=await api('/links?data='+encodeURIComponent(S.id+'|'+ep.id));
+  const links=await epLinks(idx);
   if(S.cur!==idx)return;
-  const links=(r.links||[]).sort(function(a,b){return b.quality-a.quality});
-  if(!links.length){box.innerHTML='<div class="aplayer glass"><p class="mut">لا توجد روابط لهذه الحلقة</p></div>';return}
+  if(!links.length){
+   if(reuse&&$('estatus'))$('estatus').textContent='لا توجد روابط لهذه الحلقة';
+   else box.innerHTML='<div class="aplayer glass"><p class="mut">لا توجد روابط لهذه الحلقة</p></div>';
+   return;
+  }
   S.links=links;
   S.q=0;
   const pq=ld('q',0);
@@ -702,7 +740,12 @@ async function playEp(idx){
   S.qv=links[S.q].quality;
   S.sv=-1; // السيرفر جوه الجودة: -1 = تلقائي (يجرّب كل السيرفرات)
 
-  box.innerHTML=
+  if(reuse&&$('eplayer')&&$('av')){
+   const h=box.querySelector('.ptop h3');
+   if(h)h.innerHTML=esc(S.info.title)+' — <b>حلقة '+esc(ep.label)+'</b>';
+   $('estatus').textContent='';
+   const pw=$('pdw');if(pw)pw.style.display='none';
+  }else box.innerHTML=
    '<div class="aplayer glass">'+
    '<div class="ptop"><h3>'+esc(S.info.title)+' — <b>حلقة '+esc(ep.label)+'</b></h3></div>'+
    epPlayerHTML()+
@@ -720,6 +763,7 @@ async function playEp(idx){
     '</div></div></div>';
 
   const v=$('av');
+  const RK=S.id+'|'+ep.id;
   const grp=function(){return serversOf(links,S.qv)};
   const cur=function(){const g=grp();return (S.sv>=0&&g[S.sv])?g[S.sv]:g[0]};
   const pick=function(){const g=grp();return (S.sv>=0&&g[S.sv])?g[S.sv].original:''};
@@ -767,28 +811,38 @@ async function playEp(idx){
    S.q=links.indexOf(l);
 
    // مشغل الموقع: عن طريق السيرفر (تلقائي بيجرب كل السيرفرات، أو سيرفر محدد)
-   const t=keep?v.currentTime:0;
+   let t=keep?v.currentTime:getPos(RK);
+   if(!keep&&t<15)t=0;
    const sp=Number($('sp').value);
-   v.src=playUrl(l,pk);
+   let src=playUrl(l,pk);
+   if(v._er)src+=(src.indexOf('?')<0?'?':'&')+'r='+Date.now();
+   v.src=src;
    // لو الفيديو علّق أكتر من 10 ثواني نعيد التحميل من نفس المكان (3 مرات بالكتير)
    clearTimeout(v._wt);
-   if(!keep)v._rt=0;
+   if(!keep){v._rt=0;v._er=0}
    v.onwaiting=function(){
     clearTimeout(v._wt);
     v._wt=setTimeout(function(){
      if(v.paused||v.readyState>=3||(v._rt||0)>=3)return;
-     v._rt=(v._rt||0)+1;set(true);
-    },10000);
+     v._rt=(v._rt||0)+1;v._er=1;set(true);
+    },8000);
    };
-   v.onplaying=function(){clearTimeout(v._wt);v._rt=0};
+   v.onplaying=function(){clearTimeout(v._wt);v._rt=0;v._er=0};
    v.onloadedmetadata=function(){
     w.style.display='none';
-    if(t)v.currentTime=t;
+    if(t&&(!Number.isFinite(v.duration)||t<v.duration-20))v.currentTime=t;
     v.playbackRate=sp;
     v.play().catch(function(){});
    };
    // لو السيرفر مقدرش يشغّل: نعرض رابط المشاهدة على Pixeldrain من جهاز المستخدم + نلمّح لتغيير السيرفر
    v.onerror=function(){
+    // في الوضع التلقائي بنعيد المحاولة مرتين لوحدنا قبل ما نقول إن فيه مشكلة
+    if(S.sv<0&&(v._ar||0)<2&&S.cur===idx){
+     v._ar=(v._ar||0)+1;v._er=1;
+     $('estatus').textContent='جاري إعادة المحاولة...';
+     setTimeout(function(){if(S.cur===idx)set(true)},1200);
+     return;
+    }
     $('estatus').textContent=pk?'السيرفر ده مش شغال دلوقتي — جرّب سيرفر تاني أو اختار «تلقائي»':'تعذر تشغيل الفيديو — جرّب جودة تانية';
     if(!id)return;
     w.href='https://pixeldrain.com/u/'+id;
@@ -808,6 +862,7 @@ async function playEp(idx){
    }
   }
 
+  v._ar=0;v._m=0;v._sp=0;
   bindEpPlayer({idx:idx,n:S.eps.length,step:function(d){playEp(idx+d)}});
   $('adl').checked=!!ld('adl',false);
   drawQ();drawS();set(false);
@@ -823,15 +878,19 @@ async function playEp(idx){
    openModal({links:links,q:S.q,qv:S.qv,sv:S.sv,title:title});
   };
   v.onended=function(){
-   markSeen();renderEps();
-   if(idx<S.eps.length-1){toast('الحلقة التالية...');setTimeout(function(){if(S.cur===idx&&!roomId)playEp(idx+1)},1800)}
+   setPos(RK,0);markSeen();renderEps();
+   if(idx<S.eps.length-1){toast('الحلقة التالية...');setTimeout(function(){if(S.cur===idx&&!roomId)playEp(idx+1)},1200)}
   };
   v.ontimeupdate=function(){
    if(v.duration&&v.currentTime/v.duration>.8&&!v._m){v._m=1;markSeen();renderEps()}
+   if(Math.abs(v.currentTime-(v._sp||0))>=5){v._sp=v.currentTime;setPos(RK,v.currentTime)}
   };
+  // نجهّز روابط الحلقة الجاية في الخلفية
+  if(idx+1<S.eps.length)setTimeout(function(){if(S.cur===idx)epLinks(idx+1).catch(function(){})},4000);
   saveHist();
  }catch(e){
-  box.innerHTML='<div class="aplayer glass"><p class="mut">حدث خطأ: '+esc(e.message)+'</p></div>';
+  if(reuse&&$('estatus'))$('estatus').textContent='حدث خطأ: '+e.message;
+  else box.innerHTML='<div class="aplayer glass"><p class="mut">حدث خطأ: '+esc(e.message)+'</p></div>';
  }
 }
 

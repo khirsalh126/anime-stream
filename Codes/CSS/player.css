@@ -59,3 +59,12 @@
  .pact .tgl{flex:1 1 100%;justify-content:space-between}
  .pact label.speed{flex:1 1 100%;display:flex;align-items:center;justify-content:space-between}
 }
+
+/* ===== ضغطتين للتقديم/الرجوع + زر تخطي البداية ===== */
+#eplayer{position:relative;touch-action:manipulation}
+#eplayer .dtap{position:absolute;top:38%;transform:translateY(-50%);padding:12px 18px;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;font-weight:700;font-size:18px;opacity:0;pointer-events:none;transition:opacity .15s;z-index:6;direction:ltr}
+#eplayer .dtap.show{opacity:1}
+#eplayer .dtap.r{right:12%}
+#eplayer .dtap.l{left:12%}
+#eskip{background:rgba(251,191,36,.16)!important;color:#fde68a}
+#eskip:hover{background:rgba(251,191,36,.3)!important}

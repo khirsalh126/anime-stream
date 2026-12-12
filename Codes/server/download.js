@@ -8,7 +8,9 @@ const { limit, sendJson } = require('./http-utils');
 const { computeNormalizedJson, upJson } = require('./anime-api');
 const { isPrivateHost, normalizeVideoUrl } = require('./links');
 
-const TRY_TIMEOUT = 20000;          // أقصى وقت لانتظار رد كل رابط
+const TRY_TIMEOUT = 12000;          // أقصى وقت لانتظار رد كل رابط
+const HEDGE_MS = 1800;              // لو الرابط ما ردّش في 1.8 ثانية نبدأ اللي بعده بالتوازي (من غير ما نقفل الأول)
+const MAX_PAR = 3;                  // أقصى عدد روابط بتتجرب في نفس الوقت
 const GOOD_TTL = 10 * 60000;        // نفتكر الرابط الشغال 10 دقايق (عشان التقديم في الفيديو ميعيدش التجربة)
 const LIST_TTL = 5 * 60000;         // نفتكر قائمة السيرفرات 5 دقايق
 const STREAM_RE = /^\/api\/anime\/([^/?]+)\/episode\/([^/?]+)\/stream(?:\?(.*))?$/;
@@ -175,12 +177,16 @@ async function getLinks(aid, eid, wantQ) {
 
   if (wantQ) links = links.filter(l => l.quality === wantQ);
 
-  // كل رابط بكل أشكاله، من غير تكرار
-  const urls = [];
+  // الروابط الأصلية الأول (سيرفر مختلف لكل واحد)، وبعدين أشكالها البديلة
+  const prim = [], extra = [];
   for (const l of links) {
     const b = normalizeVideoUrl(l.original || '');
-    if (b) for (const v of variants(b)) if (!urls.includes(v)) urls.push(v);
+    if (!b) continue;
+    const vs = variants(b);
+    if (!prim.includes(vs[0])) prim.push(vs[0]);
+    for (const v of vs.slice(1)) if (!extra.includes(v)) extra.push(v);
   }
+  const urls = [...prim, ...extra.filter(u => !prim.includes(u))];
 
   const out = { urls, servers: links.length, available, exp: Date.now() + LIST_TTL };
   if (urls.length) {
@@ -201,21 +207,38 @@ async function openSource(aid, eid, wantQ, range, tag) {
     ? [good.url].concat(list.urls.filter(u => u !== good.url))
     : list.urls;
 
-  let tried = 0;
-  for (const url of order) {
-    tried++;
-    const hit = await tryFetch(url, range);
-    if (!hit) {
-      console.log(tag + ': failed', url);
-      if (good && good.url === url) goodCache.delete(key);
-      continue;
-    }
-    if (!good || good.url !== url) console.log(tag + ': ok', url);
-    if (goodCache.size > 500) goodCache.clear();
-    goodCache.set(key, { url, exp: Date.now() + GOOD_TTL });
-    return { list, hit, tried };
-  }
-  return { list, hit: null, tried };
+  const release = h => { try { h.up.body && h.up.body.cancel(); } catch {} try { h.ctrl.abort(); } catch {} };
+  return new Promise(resolve => {
+    let next = 0, active = 0, tried = 0, done = false, timer = null;
+    const launch = () => {
+      if (done) return;
+      if (next >= order.length) {
+        if (!active) { done = true; clearTimeout(timer); resolve({ list, hit: null, tried }); }
+        return;
+      }
+      const url = order[next++];
+      tried++; active++;
+      tryFetch(url, range).then(hit => {
+        active--;
+        if (done) { if (hit) release(hit); return; }
+        if (hit) {
+          done = true; clearTimeout(timer);
+          if (!good || good.url !== url) console.log(tag + ': ok', url);
+          if (goodCache.size > 500) goodCache.clear();
+          goodCache.set(key, { url, exp: Date.now() + GOOD_TTL });
+          resolve({ list, hit, tried });
+          return;
+        }
+        console.log(tag + ': failed', url);
+        if (good && good.url === url) goodCache.delete(key);
+        launch();
+      });
+      // لو التاني اتأخر، نبدأ اللي بعده بالتوازي بدل ما نستنى المهلة كلها
+      clearTimeout(timer);
+      if (active < MAX_PAR && next < order.length) timer = setTimeout(launch, HEDGE_MS);
+    };
+    launch();
+  });
 }
 
 function pipeHit(res, hit, extraHeaders) {
