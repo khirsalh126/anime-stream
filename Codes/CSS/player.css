@@ -108,3 +108,6 @@
 /* ملء الشاشة بالـ CSS (لما الموقع يكون متثبّت كتطبيق) */
 #eplayer.fs.pseudo{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;z-index:99999;border-radius:0;margin:0}
 html.pfs,html.pfs body{overflow:hidden}
+
+/* ===== خلفية شريط التحكم شفافة 100% ===== */
+#eplayer .rbar,#eplayer.fs .rbar{background:transparent!important;background-image:none!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
