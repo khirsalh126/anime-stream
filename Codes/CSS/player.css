@@ -99,3 +99,8 @@
  #eplayer .rbar #emute{margin-left:0}
  #eplayer .rbar #eprev{margin-left:auto}
 }
+
+/* ===== شلنا الصوت وزر الاحتواء/التمديد، وزر ملء الشاشة بقى على اليمين مع باقي الأزرار ===== */
+#eplayer .rbar :is(#emute,#evol,#efit){display:none!important}
+#eplayer .rbar #efs{order:4}
+@media(max-width:800px){#eplayer .rbar #efs{order:3}}
