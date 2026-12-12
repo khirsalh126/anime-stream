@@ -150,7 +150,6 @@ function bindEpPlayer(o){
  $('efs').onclick=function(){
   if(pl.classList.contains('pseudo')){pseudo(false);return}
   if(fsEl()){(document.exitFullscreen||document.webkitExitFullscreen).call(document);return}
-  if(isApp()){pseudo(true);return}
   const f=pl.requestFullscreen||pl.webkitRequestFullscreen;
   if(f){
    const p=f.call(pl);
