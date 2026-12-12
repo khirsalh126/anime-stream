@@ -129,10 +129,21 @@ function bindEpPlayer(o){
  };
  // تدوير للعرض فوراً: أول ما المستخدم يكبّر الشاشة نقفل الاتجاه أفقي، ولو المتصفح رفض (آيفون/تطبيق متثبّت) ندوّر الواجهة بالـ CSS
  const touch=function(){return !!(window.matchMedia&&matchMedia('(pointer:coarse)').matches)};
+ function isPortrait(){
+  const de=document.documentElement;
+  const w=window.innerWidth||de.clientWidth,h=window.innerHeight||de.clientHeight;
+  return h>w;
+ }
  function checkRot(){
   const on=pl.classList.contains('fs');
-  const portrait=window.innerHeight>window.innerWidth;
-  pl.classList.toggle('rot',on&&portrait&&!!pl._noLock&&touch());
+  pl.classList.toggle('rot',on&&isPortrait()&&!!pl._noLock&&touch());
+  // بنراقب الاتجاه طول ما التكبير شغال، عشان لو لفّيت التلفون الواجهة ترجع طبيعية فوراً
+  if(on&&!pl._poll)pl._poll=setInterval(function(){
+   if(!pl.classList.contains('fs')){clearInterval(pl._poll);pl._poll=null;return}
+   const rot=pl.classList.contains('rot'),por=isPortrait();
+   if(rot&&!por)pl.classList.remove('rot');
+   else if(!rot&&por&&pl._noLock&&touch())pl.classList.add('rot');
+  },300);
  }
  function toLandscape(){
   pl._noLock=false;
@@ -147,7 +158,7 @@ function bindEpPlayer(o){
   },700);
  }
  function leaveLandscape(){
-  clearTimeout(pl._lt);pl._noLock=false;pl.classList.remove('rot');
+  clearTimeout(pl._lt);clearInterval(pl._poll);pl._poll=null;pl._noLock=false;pl.classList.remove('rot');
   try{screen.orientation.unlock()}catch(e){}
  }
  pl._toLand=toLandscape;pl._leaveLand=leaveLandscape;pl._checkRot=checkRot;
@@ -216,6 +227,8 @@ function bindEpPlayer(o){
   const rs=function(){const p=$('eplayer');if(p&&p._checkRot)setTimeout(p._checkRot,120)};
   window.addEventListener('resize',rs);
   window.addEventListener('orientationchange',rs);
+  try{screen.orientation.addEventListener('change',rs)}catch(e){}
+  try{window.visualViewport.addEventListener('resize',rs)}catch(e){}
   document.addEventListener('fullscreenchange',onFs);
   document.addEventListener('webkitfullscreenchange',onFs);
  }
