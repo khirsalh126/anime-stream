@@ -88,3 +88,14 @@
  #eplayer.fs .rbar button{width:44px;height:44px}
  #eplayer.fs .rbar #epp{width:52px;height:52px}
 }
+
+/* ===== الأزرار الأساسية على اليمين، والصوت والتكبير على الشمال ===== */
+#eplayer .rbar :is(#emute,#evol,#efit,#efs){order:1}
+#eplayer .rbar #etm{order:2;margin-right:0;margin-left:auto}
+#eplayer .rbar :is(#eprev,#eback,#epp,#efwd,#enext,#eskip,#edl){order:3}
+@media(max-width:800px){
+ #eplayer .rbar #etm{order:-1;margin:0}
+ #eplayer .rbar :is(#eprev,#eback,#epp,#efwd,#enext,#eskip,#edl){order:2}
+ #eplayer .rbar #emute{margin-left:0}
+ #eplayer .rbar #eprev{margin-left:auto}
+}
