@@ -863,7 +863,7 @@ async function playEp(idx){
   }
 
   v._ar=0;v._m=0;v._sp=0;
-  bindEpPlayer({idx:idx,n:S.eps.length,step:function(d){playEp(idx+d)}});
+  bindEpPlayer({idx:idx,n:S.eps.length,step:function(d){playEp(idx+d)},download:function(){startDownload(dlHref());toast('بدأ تحميل الحلقة '+ep.label+' ('+cur().quality+'p)')}});
   $('adl').checked=!!ld('adl',false);
   drawQ();drawS();set(false);
   $('adl').onchange=function(){

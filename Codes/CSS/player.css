@@ -68,3 +68,23 @@
 #eplayer .dtap.l{left:12%}
 #eskip{background:rgba(251,191,36,.16)!important;color:#fde68a}
 #eskip:hover{background:rgba(251,191,36,.3)!important}
+
+/* ===== مسافات أوسع بين الأزرار (عشان ما يتداسش على زر غلط) + زر التحميل ===== */
+#eplayer .rbar{gap:8px 16px}
+#eplayer .rbar button{width:44px;height:44px}
+#eplayer .rbar #epp{width:54px;height:54px}
+#eplayer #enext,#eplayer #eskip{margin-inline-end:12px}
+#edl{background:rgba(52,211,153,.16)!important;color:#a7f3d0}
+#edl:hover{background:rgba(52,211,153,.3)!important}
+#eplayer.fs .rbar{gap:10px 22px}
+#eplayer.fs .rbar button{width:52px;height:52px}
+#eplayer.fs .rbar #epp{width:62px;height:62px}
+@media(max-width:800px){
+ #eplayer .rbar{gap:6px 10px}
+ #eplayer .rbar button{width:40px;height:40px}
+ #eplayer .rbar #epp{width:48px;height:48px}
+ #eplayer #enext,#eplayer #eskip{margin-inline-end:6px}
+ #eplayer.fs .rbar{gap:8px 12px}
+ #eplayer.fs .rbar button{width:44px;height:44px}
+ #eplayer.fs .rbar #epp{width:52px;height:52px}
+}

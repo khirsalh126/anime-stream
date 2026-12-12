@@ -41,7 +41,8 @@ const EP_ICONS={
  prevEp:'<svg viewBox="0 0 24 24"><path d="M6 5v14"/><path d="M19 5v14L9 12z"/></svg>',
  nextEp:'<svg viewBox="0 0 24 24"><path d="M18 5v14"/><path d="M5 5v14l10-7z"/></svg>',
  fit:'<svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
- skip:'<svg viewBox="0 0 24 24"><path d="M4 3l6 5-6 5z"/><path d="M12 3l6 5-6 5z"/><text x="12" y="21.5" font-size="8" text-anchor="middle" fill="currentColor" stroke="none" font-weight="700">90</text></svg>'
+ skip:'<svg viewBox="0 0 24 24"><path d="M4 3l6 5-6 5z"/><path d="M12 3l6 5-6 5z"/><text x="12" y="21.5" font-size="8" text-anchor="middle" fill="currentColor" stroke="none" font-weight="700">90</text></svg>',
+ dl:'<svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M5 20h14"/></svg>'
 };
 function epPlayerHTML(){
  return '<div class="rplayer" id="eplayer">'+
@@ -53,6 +54,7 @@ function epPlayerHTML(){
    '<button type="button" id="efwd" title="تقديم 10 ثوان"></button>'+
    '<button type="button" id="enext" title="الحلقة التالية"></button>'+
    '<button type="button" id="eskip" title="تخطي البداية (تقديم 90 ثانية)"></button>'+
+   '<button type="button" id="edl" title="تحميل الحلقة"></button>'+
    '<input id="eseek" type="range" min="0" max="0" step=".1" value="0">'+
    '<span id="etm">0:00 / 0:00</span>'+
    '<button type="button" id="emute"></button>'+
@@ -71,10 +73,11 @@ function bindEpPlayer(o){
  // لو نفس المشغل اتربط قبل كده (الانتقال بين الحلقات من غير ما نعيد بناءه) نحدّث الحالة بس، فيفضل ملء الشاشة شغال
  if(pl._bound)return;
  pl._bound=true;
- fill('eprev',EP_ICONS.prevEp);fill('enext',EP_ICONS.nextEp);fill('efit',EP_ICONS.fit);fill('eskip',EP_ICONS.skip);
+ fill('eprev',EP_ICONS.prevEp);fill('enext',EP_ICONS.nextEp);fill('efit',EP_ICONS.fit);fill('eskip',EP_ICONS.skip);fill('edl',EP_ICONS.dl);
  fill('eback',IC.back10);fill('epp',IC.play);fill('efwd',IC.fwd10);fill('emute',IC.vol);fill('efs',IC.full);
  $('eprev').onclick=function(){pl._o.step(-1)};
  $('enext').onclick=function(){pl._o.step(1)};
+ $('edl').onclick=function(){if(pl._o.download)pl._o.download()};
  $('eskip').onclick=function(){
   const mx=Number.isFinite(v.duration)?v.duration-1:Infinity;
   v.currentTime=Math.min(mx,(v.currentTime||0)+90);
